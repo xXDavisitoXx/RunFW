@@ -1,0 +1,88 @@
+# RunFW
+
+Consola HTTPS para administrar una tabla de nftables en Linux. Primera versión para laboratorio. El motor y el servidor están escritos en Rust seguro. El ejecutable incorpora HTML, CSS y JavaScript sin CDN. No se necesita un servidor de base de datos.
+
+## Probar el editor sin privilegios
+
+Con Rust, Cargo y una herramienta de compilación C disponibles, desde la raíz del proyecto ejecuta lo siguiente.
+
+```sh
+cargo run --locked --offline -- editor
+```
+
+En una máquina nueva, Cargo necesitará descargar primero las dependencias de `Cargo.lock`. SQLite se compila con el proyecto. El servidor usa como directorio privado `.runfw` y escucha inicialmente en [https://127.0.0.1:8443](https://127.0.0.1:8443). El editor funciona sin el motor. Permite crear, validar, guardar y descartar políticas. Apply y Revert están desactivados y los datos de este modo se guardan por separado.
+
+1. Comprueba en el navegador que la huella SHA-256 del certificado coincide con la que muestra la consola local. Si el navegador no permite comprobarla, utiliza un certificado de confianza antes de enviar secretos.
+2. Introduce el código temporal que aparece en el terminal o en el archivo privado `.runfw/activation`. Caduca a los 15 minutos. Si caduca antes de completar el alta, reinicia el proceso para generar otro.
+3. Crea el administrador. La contraseña requiere al menos 12 caracteres, una mayúscula, una minúscula y un símbolo. Se guarda un hash Argon2id con sal individual. Las sesiones residen en memoria y caducan tras 15 minutos de inactividad o a las 8 horas.
+4. Crea una dirección o red y un servicio en **Objetos**. En **Políticas**, crea una regla y revisa **JSON** y **Comparar** antes de pulsar **Update**.
+
+## HTTPS y acceso inicial
+
+Si tienes una CA interna, la opción preferente es preparar antes de arrancar un archivo privado `https.pem` dentro de `RUNFW_DIR` con el certificado de servidor, los intermedios y la clave privada PEM sin cifrar. El certificado debe incluir los nombres o IP de administración en SAN. Protege el archivo con modo 0600 y el directorio con 0700. Nunca distribuyas ese archivo a los clientes.
+
+Si no hay archivo, el proceso genera un par único y un certificado autofirmado válido durante 365 días para localhost, 127.0.0.1 y ::1. Para agregar nombres o direcciones al generarlo, configura por ejemplo `RUNFW_SAN=fw.lab.example,192.0.2.10` antes del primer arranque. Un certificado autofirmado requiere comprobar su identidad por un canal de confianza. La consola permite sustituirlo en caliente desde **Ajustes**. Se validan formato, vigencia de la hoja, existencia de SAN, uso de servidor y coincidencia con la clave. Verifica por separado la cadena de confianza y la cobertura del nombre que utilizas.
+
+En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IPv6. Prepara la red de gestión y limita el acceso antes de arrancar. La escucha sigue activa después del alta. Configura la dirección de gestión en Ajustes. Se puede seleccionar una IP local o todas con `*` y un puerto de 1024 a 65535. Una IP concreta puede pertenecer a una interfaz de gestión. La selección por nombre de dispositivo queda pendiente. Tras cambiar la escucha hay 120 segundos para abrir la nueva URL, iniciar sesión si es necesario y confirmar desde Ajustes. Un cambio sin confirmar se pierde al reiniciar.
+
+## Política y recuperación
+
+| Acción | Efecto |
+| --- | --- |
+| Edición | Borrador local de la pestaña. Se pierde al cerrarla. |
+| Update | Valida y guarda una revisión pendiente compartida en SQLite. El motor conectado ejecuta también la comprobación de nft. |
+| Discard | Descarta el borrador y la revisión pendiente compartida tras pedir confirmación. |
+| Apply | Instala la revisión pendiente como prueba durante 120 segundos. |
+| Revert | Prueba la revisión anterior confirmada. La primera reversión puede retirar la tabla si antes no existía. |
+| Confirmar | Requiere una conexión HTTPS abierta después de la instalación. Conserva una única versión anterior. |
+| Revertir ahora | Cancela la prueba y recupera la última política confirmada. |
+
+El motor serializa las operaciones y rechaza escrituras con una versión obsoleta. Las cadenas de filtrado comienzan en **accept**. Elige la política para input, forward y output desde **Cadenas**. Antes de usar drop revisa el acceso administrativo, loopback, tráfico de retorno e ICMP/ICMPv6. RunFW no añade excepciones de gestión automáticamente. Mantén acceso por consola durante las pruebas.
+
+La tabla reservada es `inet runfw`. El motor valida un modelo de datos cerrado, genera JSON, ejecuta `nft -j -c -f -` y envía la transacción completa con `nft -j -f -`. La actualización recrea solo esa tabla y reinicia sus contadores. Una cadena sin hook identifica cada instalación. El motor comprueba el estado al consultar la política y antes de aplicar. Un escritor externo concurrente puede interferir entre la comprobación y el envío. Evita administrar esta tabla desde otros programas. Las demás tablas pueden modificar el resultado final del filtrado.
+
+SQLite registra primero la intención de aplicar. Si se pierde acceso, deja transcurrir el plazo. El motor funciona independientemente de la web. Al arrancar, `restore` recupera la política confirmada cuando falta la tabla y descarta las pruebas pendientes. Si encuentra una tabla incompatible, detiene la restauración para permitir revisión manual. Para investigar desde una consola local consulta el estado de los servicios, sus mensajes y la tabla con `nft -j list table inet runfw`. Conserva una copia de las bases y de la tabla antes de resolver un conflicto. Detener la web o el motor deja las reglas del kernel activas.
+
+## Servicios para Linux con systemd
+
+Las unidades de [deploy](deploy/) son plantillas. El proyecto no crea usuarios, instala programas, habilita servicios ni modifica el arranque automáticamente. Revisa las plantillas en una máquina virtual con consola de recuperación antes de habilitarlas. Están preparadas para el binario de `cargo build --release --locked` ubicado en `/usr/local/bin/runfw`, controlado por root.
+
+| Proceso | Cuenta y grupo | Responsabilidad |
+| --- | --- | --- |
+| runfw restore | runfw-engine, grupo runfw | Restaurar antes de network-pre.target, después de nftables.service |
+| runfw engine | runfw-engine, grupo runfw | Administrar nft con CAP_NET_ADMIN y conservar policy.db en /var/lib/runfw-engine |
+| runfw web | runfw-web, grupo runfw y suplementario runfw-journal | Servir HTTPS y conservar web.db, activation y https.pem en /var/lib/runfw-web |
+| runfw journal | runfw-journal, grupo runfw-journal y suplementario systemd-journal | Consultar exclusivamente eventos de RunFW bajo petición |
+
+Se necesitan las tres cuentas de servicio sin acceso interactivo, los grupos de las plantillas, systemd y un ejecutable nft con soporte JSON en /usr/sbin, /usr/bin o /sbin. El lector requiere /usr/bin/journalctl. Cada servicio crea sus directorios privados mediante systemd. Los sockets son `/run/runfw/engine.sock` y `/run/runfw-journal/reader.sock`. Restringe los grupos a las cuentas indicadas. Cualquier proceso con acceso al socket del motor podría solicitar modificaciones de la tabla. El control de roles se aplica en el servidor web.
+
+En un despliegue de laboratorio revisa el orden de arranque efectivo con los demás gestores de red y de firewall. El servicio de restauración se ordena antes de la red, pero un fallo de restauración por sí solo no impide que Linux levante interfaces. No dupliques las reglas de RunFW en nftables.conf.
+
+## Permisos y registros
+
+- **Viewer** consulta políticas y objetos.
+- **Auditor** añade acceso al journal y al historial de políticas.
+- **Editor** añade Update y Discard.
+- **Operator** añade instalación, confirmación y reversión.
+- **Admin** gestiona además usuarios, monitor, certificado y escucha.
+
+La pestaña Logs consulta hasta 200 mensajes del kernel con prefijo RunFW de las últimas 24 horas. El filtro por regla utiliza el identificador de la política. RunFW no almacena tráfico ni copia el journal en SQLite. La retención del sistema depende de journald. El historial de políticas contiene hora, usuario y operación. El límite de 10 eventos por segundo con ráfaga de 20 se aplica al registro de cada regla, independientemente de su veredicto.
+
+## Pruebas
+
+```sh
+cargo fmt --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline
+cargo build --locked --offline
+python3 tests/https.py
+cargo test --locked --offline -- --ignored --exact engine::tests::nft_in_new_namespace --nocapture
+```
+
+La prueba HTTPS usa Python estándar, OpenSSL, el puerto local 8443 y datos temporales. La última prueba requiere unshare y espacios de usuario y red habilitados. Crea una red temporal separada y verifica el aislamiento antes de ejecutar nft. Las pruebas no habilitan unidades del sistema.
+
+## Alcance actual
+
+Se admiten objetos IP individuales, listas de direcciones o redes de una misma familia, servicios TCP/UDP y rangos de puertos, negación, interfaces, estados de conexión, accept, drop, reject, SNAT, DNAT y masquerade. El explorador permite buscar objetos y consultar referencias. El monitor lista las tablas y los contadores de RunFW.
+
+Quedan pendientes la importación general de reglas preexistentes, la edición de todas las expresiones nativas, otras familias de tablas, grupos anidados, roles personalizables, MFA, una auditoría de seguridad independiente, pruebas de carga, pruebas visuales en navegadores y pruebas de arranque en distintas distribuciones. La interfaz está en español. La versión actual es para evaluación en laboratorio.

@@ -1,0 +1,24 @@
+[Unit]
+Description=Read RunFW kernel events
+
+[Service]
+User=runfw-journal
+Group=runfw-journal
+SupplementaryGroups=systemd-journal
+RuntimeDirectory=runfw-journal
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/runfw journal
+Restart=on-failure
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077

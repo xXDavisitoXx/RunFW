@@ -1,0 +1,33 @@
+[Unit]
+Description=RunFW HTTPS management console
+Wants=runfw-engine.service runfw-journal.service network-online.target
+After=runfw-engine.service runfw-journal.service network-online.target
+
+[Service]
+User=runfw-web
+Group=runfw
+SupplementaryGroups=runfw-journal
+StateDirectory=runfw-web
+StateDirectoryMode=0700
+Environment=RUNFW_DIR=/var/lib/runfw-web
+ExecStart=/usr/local/bin/runfw web
+Restart=on-failure
+RestartSec=5
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitNOFILE=1024
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

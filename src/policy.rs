@@ -1,0 +1,315 @@
+use crate::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub objects: Vec<Object>,
+    pub rules: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    drop_by_default: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Object {
+    id: String,
+    name: String,
+    kind: String,
+    value: String,
+    comment: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    id: String,
+    name: String,
+    chain: String,
+    src: String,
+    dst: String,
+    service: String,
+    input: String,
+    output: String,
+    action: String,
+    target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ct: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    negate: Vec<String>,
+    log: bool,
+    enabled: bool,
+    comment: String,
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=36).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+fn valid_text(name: &str, comment: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 80
+        && comment.len() <= 256
+        && !name.chars().chain(comment.chars()).any(char::is_control)
+}
+
+fn addresses(value: &str) -> Result<(&'static str, Value)> {
+    let mut family = None;
+    let mut members = vec![];
+    for item in value.split(',') {
+        ensure(members.len() < 128, "Máximo 128 direcciones por objeto")?;
+        let (addr, len) = item
+            .trim()
+            .split_once('/')
+            .map_or((item.trim(), None), |(a, b)| (a, Some(b)));
+        let ip: IpAddr = addr.parse()?;
+        let (fam, bits) = if ip.is_ipv4() {
+            ("ip", 32)
+        } else {
+            ("ip6", 128)
+        };
+        ensure(
+            family.get_or_insert(fam) == &fam,
+            "Separa IPv4 e IPv6 en objetos distintos",
+        )?;
+        members.push(if let Some(len) = len {
+            let n: u32 = len.parse()?;
+            ensure(n <= bits, "Prefijo CIDR inválido")?;
+            let raw = match ip {
+                IpAddr::V4(v) => u32::from(v) as u128,
+                IpAddr::V6(v) => u128::from(v),
+            };
+            ensure(
+                raw.trailing_zeros() >= bits - n,
+                "La dirección de red contiene bits de host",
+            )?;
+            json!({"prefix":{"addr":ip,"len":n}})
+        } else {
+            json!(ip)
+        });
+    }
+    Ok((
+        family.ok_or("Dirección vacía")?,
+        if members.len() == 1 {
+            members.remove(0)
+        } else {
+            json!({"set":members})
+        },
+    ))
+}
+
+fn ports(value: &str) -> Result<Value> {
+    let port = |s: &str| -> Result<u16> {
+        let n = s.parse()?;
+        ensure(n > 0, "Puerto inválido")?;
+        Ok(n)
+    };
+    if let Some((a, b)) = value.split_once('-') {
+        let (a, b) = (port(a)?, port(b)?);
+        ensure(a < b, "Rango de puertos inválido")?;
+        Ok(json!({"range":[a,b]}))
+    } else {
+        Ok(json!(port(value)?))
+    }
+}
+
+fn matches(left: Value, right: Value) -> Value {
+    json!({"match":{"op":"==","left":left,"right":right}})
+}
+
+pub fn delete_table() -> Value {
+    json!({"delete":{"table":{"family":"inet","name":"runfw"}}})
+}
+
+impl Policy {
+    // The engine only accepts this typed model. No nft command comes from the client.
+    pub fn compile(&self, replace: bool) -> Result<Value> {
+        ensure(
+            self.rules.len() <= 1000 && self.objects.len() <= 2000,
+            "Demasiadas reglas u objetos",
+        )?;
+        ensure(
+            self.drop_by_default.len() <= 3
+                && self
+                    .drop_by_default
+                    .iter()
+                    .all(|hook| matches!(hook.as_str(), "input" | "forward" | "output")),
+            "Cadena base inválida",
+        )?;
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        let mut objects = HashMap::new();
+        for o in &self.objects {
+            ensure(
+                valid_id(&o.id)
+                    && ids.insert(&o.id)
+                    && valid_text(&o.name, &o.comment)
+                    && names.insert(o.name.to_lowercase()),
+                "Nombre o identificador de objeto inválido o duplicado",
+            )?;
+            ensure(o.value.len() <= 2048, "Objeto demasiado grande")?;
+            let val = match o.kind.as_str() {
+                "address" => addresses(&o.value)?,
+                "tcp" => ("tcp", ports(&o.value)?),
+                "udp" => ("udp", ports(&o.value)?),
+                _ => return Err("Tipo de objeto desconocido".into()),
+            };
+            objects.insert(&o.id, val);
+        }
+        let mut commands = vec![];
+        if replace {
+            commands.push(delete_table());
+        }
+        commands.push(json!({"create":{"table":{"family":"inet","name":"runfw"}}}));
+        for (hook, ty, prio) in [
+            ("input", "filter", 0),
+            ("forward", "filter", 0),
+            ("output", "filter", 0),
+            ("prerouting", "nat", -100),
+            ("postrouting", "nat", 100),
+        ] {
+            let policy = if self.drop_by_default.iter().any(|c| c == hook) {
+                "drop"
+            } else {
+                "accept"
+            };
+            commands.push(json!({"add":{"chain":{"family":"inet","table":"runfw","name":hook,"type":ty,"hook":hook,"prio":prio,"policy":policy}}}));
+        }
+        let mut size = 0;
+        for r in &self.rules {
+            ensure(
+                valid_id(&r.id) && ids.insert(&r.id) && valid_text(&r.name, &r.comment),
+                "Regla inválida o duplicada",
+            )?;
+            let mut expr = vec![];
+            let mut family = None;
+            let hook = r.chain.as_str();
+            if !r.ct.is_empty() {
+                let states = match r.ct.as_str() {
+                    "established,related" => json!({"set":["established","related"]}),
+                    "new" | "invalid" | "established" | "related" | "untracked" => json!(r.ct),
+                    _ => return Err("Estado de conexión inválido".into()),
+                };
+                expr.push(matches(json!({"ct":{"key":"state"}}), states));
+            }
+            ensure(
+                r.negate.len() <= 3
+                    && r.negate
+                        .iter()
+                        .all(|f| matches!(f.as_str(), "saddr" | "daddr" | "dport")),
+                "Negación inválida",
+            )?;
+            for (field, iface) in [("iifname", &r.input), ("oifname", &r.output)] {
+                if iface.is_empty() {
+                    continue;
+                }
+                ensure(
+                    iface.len() < 16
+                        && iface
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)),
+                    "Interfaz inválida",
+                )?;
+                ensure(
+                    if field == "iifname" {
+                        !matches!(hook, "output" | "postrouting")
+                    } else {
+                        !matches!(hook, "input" | "prerouting")
+                    },
+                    "Interfaz incompatible con la cadena",
+                )?;
+                expr.push(matches(json!({"meta":{"key":field}}), json!(iface)));
+            }
+            for (field, id) in [("saddr", &r.src), ("daddr", &r.dst), ("dport", &r.service)] {
+                let negate = r.negate.iter().any(|n| n == field);
+                ensure(!negate || !id.is_empty(), "No se puede negar Any")?;
+                if id.is_empty() {
+                    continue;
+                }
+                let (proto, value) = objects.get(id).ok_or("Objeto en uso inexistente")?;
+                ensure(
+                    matches!(*proto, "tcp" | "udp") == (field == "dport"),
+                    "Tipo de objeto incompatible",
+                )?;
+                if field != "dport" {
+                    ensure(
+                        *family.get_or_insert(*proto) == *proto,
+                        "Familias IP incompatibles",
+                    )?;
+                }
+                let op = if negate { "!=" } else { "==" };
+                expr.push(json!({"match":{"op":op,"left":{"payload":{"protocol":proto,"field":field}},"right":value}}));
+            }
+            expr.push(json!({"counter":null}));
+            if r.log {
+                // Limit only the logging side effect. Never let a burst bypass a drop.
+                let mut logging = expr[..expr.len() - 1].to_vec();
+                logging.push(json!({"limit":{"rate":10,"per":"second","burst":20}}));
+                logging.push(json!({"log":{"prefix":format!("RunFW:{}:{} ",r.id,r.action)}}));
+                if r.enabled {
+                    commands.push(rule(r, logging));
+                }
+            }
+            let act = r.action.as_str();
+            let verdict = match (hook, act) {
+                ("input" | "forward" | "output", "accept" | "drop" | "reject")
+                | ("postrouting", "masquerade") => {
+                    ensure(r.target.is_empty(), "Destino NAT innecesario")?;
+                    json!({(act):null})
+                }
+                ("prerouting", "dnat") | ("postrouting", "snat") => {
+                    let addr: IpAddr = r.target.parse()?;
+                    let fam = if addr.is_ipv4() { "ip" } else { "ip6" };
+                    ensure(
+                        family == Some(fam),
+                        "NAT requiere un objeto de la misma familia IP",
+                    )?;
+                    json!({(act):{"addr":addr,"family":fam}})
+                }
+                _ => return Err("Acción incompatible con la cadena".into()),
+            };
+            expr.push(verdict);
+            if r.enabled {
+                let cmd = rule(r, expr);
+                size += cmd.to_string().len();
+                ensure(size <= 512 * 1024, "Política generada demasiado grande")?;
+                commands.push(cmd);
+            }
+        }
+        Ok(json!({"nftables":commands}))
+    }
+}
+
+fn rule(r: &Rule, expr: Vec<Value>) -> Value {
+    json!({"add":{"rule":{"family":"inet","table":"runfw","chain":r.chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn objects() {
+        assert!(addresses("192.0.2.0/24, 10.1.1.1").is_ok());
+        assert!(addresses("10.0.0.1/24").is_err());
+        assert!(addresses("::/0").is_ok());
+        assert!(addresses("::1,10.0.0.1").is_err());
+        assert!(ports("80-443").is_ok());
+        assert!(ports("44-22").is_err());
+        assert!(ports("65536").is_err());
+    }
+    #[test]
+    fn bounded_logging_does_not_change_verdict() {
+        let mut p:Policy=serde_json::from_value(json!({"objects":[],"rules":[{"name":"drop","id":"a","chain":"input","src":"","dst":"","service":"","input":"","output":"","action":"drop","target":"","enabled":true,"log":true,"comment":""}]})).unwrap();
+        let v = p.compile(true).unwrap();
+        assert_eq!(v["nftables"][0], delete_table());
+        let rules = v["nftables"].as_array().unwrap();
+        assert!(rules[7].to_string().contains("limit"));
+        assert!(!rules[8].to_string().contains("limit"));
+        assert!(rules[8].to_string().contains("drop"));
+        p.rules[0].src = "gone".into();
+        assert!(p.compile(false).is_err());
+    }
+}
