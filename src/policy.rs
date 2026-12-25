@@ -21,6 +21,10 @@ pub struct Object {
     kind: String,
     value: String,
     comment: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    icon: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    color: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,7 +69,7 @@ fn addresses(value: &str) -> Result<(&'static str, Value)> {
             .trim()
             .split_once('/')
             .map_or((item.trim(), None), |(a, b)| (a, Some(b)));
-        let ip: IpAddr = addr.parse()?;
+        let ip: IpAddr = addr.parse().map_err(|_| "Dirección IP inválida. Ejemplo de equipo: 192.168.100.20; de red: 192.168.100.0/24")?;
         let (fam, bits) = if ip.is_ipv4() {
             ("ip", 32)
         } else {
@@ -76,7 +80,7 @@ fn addresses(value: &str) -> Result<(&'static str, Value)> {
             "Separa IPv4 e IPv6 en objetos distintos",
         )?;
         members.push(if let Some(len) = len {
-            let n: u32 = len.parse()?;
+            let n: u32 = len.parse().map_err(|_| "Prefijo CIDR inválido. Ejemplo: 192.168.100.0/24")?;
             ensure(n <= bits, "Prefijo CIDR inválido")?;
             let raw = match ip {
                 IpAddr::V4(v) => u32::from(v) as u128,
@@ -143,14 +147,21 @@ impl Policy {
         let mut names = HashSet::new();
         let mut objects = HashMap::new();
         for o in &self.objects {
-            ensure(
-                valid_id(&o.id)
-                    && ids.insert(&o.id)
-                    && valid_text(&o.name, &o.comment)
-                    && names.insert(o.name.to_lowercase()),
-                "Nombre o identificador de objeto inválido o duplicado",
-            )?;
+            ensure(valid_id(&o.id) && ids.insert(&o.id), "Identificador de objeto inválido o duplicado")?;
+            ensure(valid_text(&o.name, &o.comment), "Escribe un nombre de objeto (máximo 80 caracteres) y un comentario de hasta 256 caracteres")?;
+            ensure(names.insert(o.name.to_lowercase()), "Ya existe un objeto con ese nombre. Escribe otro nombre")?;
             ensure(o.value.len() <= 2048, "Objeto demasiado grande")?;
+            ensure(
+                matches!(
+                    o.icon.as_str(),
+                    "" | "monitor" | "network" | "service" | "objects" | "shield"
+                ),
+                "Icono de objeto desconocido",
+            )?;
+            ensure(
+                matches!(o.color.as_str(), "" | "blue" | "green" | "amber" | "red" | "purple"),
+                "Color de objeto desconocido",
+            )?;
             let val = match o.kind.as_str() {
                 "address" => addresses(&o.value)?,
                 "tcp" => ("tcp", ports(&o.value)?),
@@ -299,6 +310,21 @@ mod tests {
         assert!(ports("80-443").is_ok());
         assert!(ports("44-22").is_err());
         assert!(ports("65536").is_err());
+    }
+    #[test]
+    fn object_appearance_round_trips_without_changing_policy() {
+        let legacy = json!({"objects":[{
+            "id":"a", "kind":"address", "name":"Equipo", "value":"192.168.100.20", "comment":""
+        }], "rules":[]});
+        let original: Policy = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&original).unwrap(), legacy);
+
+        let mut customized = legacy;
+        customized["objects"][0]["icon"] = json!("monitor");
+        customized["objects"][0]["color"] = json!("purple");
+        let policy: Policy = serde_json::from_value(customized.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&policy).unwrap(), customized);
+        assert_eq!(policy.compile(false).unwrap(), original.compile(false).unwrap());
     }
     #[test]
     fn bounded_logging_does_not_change_verdict() {

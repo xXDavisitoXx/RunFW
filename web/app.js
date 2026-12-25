@@ -15,6 +15,13 @@ const paths={monitor:'M3 4h18v13H3zM12 17v4M8 21h8M6 11h3l2-4 3 6 2-2h2',
  save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h8v8',refresh:'M20 10a8 8 0 1 0-1 7m1-14v7h-7'
 };
 const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
+const objectIcons=[['','Automático'],['monitor','Equipo'],['network','Red'],['service','Servidor'],['objects','Grupo'],['shield','Escudo']];
+const objectColors=[['','Predeterminado'],['blue','Azul'],['green','Verde'],['amber','Naranja'],['red','Rojo'],['purple','Morado']];
+function objectIcon(o){
+ const shape=objectIcons.some(([key])=>key&&key===o.icon)?o.icon:o.kind==='address'?'network':'service';
+ const color=objectColors.some(([key])=>key&&key===o.color)?' object-color-'+o.color:'';
+ return `<span class="object-icon${color}">${icon(shape)}</span>`;
+}
 const esc=v=>String(v??'').replace(/[<>"'&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','&':'&amp;'}[c]));
 const button=(id,label,k='',cls='',disabled=false,title=label)=>`<button type="button" class="${cls}" data-op="${id}" title="${esc(title)}" aria-label="${esc(title)}" ${disabled?'disabled':''}>${k?icon(k):''}${label?`<span>${esc(label)}</span>`:''}</button>`;
 const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
@@ -87,7 +94,7 @@ function render(){
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
- return `<section class="panel"><div class="row bar"><h3>Object Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${icon(o.kind==='address'?'network':'service')}<span>${esc(o.name)}<small>${esc(o.kind==='address'?'':o.kind.toUpperCase()+' ')}${esc(o.value)}</small></span></button>`).join('')||empty('Sin objetos','Crea una red o un servicio con +','objects')}</div></section>`;
+ return `<section class="panel"><div class="row bar"><h3>Object Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?'':o.kind.toUpperCase()+' ')}${esc(o.value)}</small></span></button>`).join('')||empty('Sin objetos','Crea una red o un servicio con +','objects')}</div></section>`;
 }
 function policy(){
  const hooks=tab==='filter'?['input','forward','output']:['prerouting','postrouting'];
@@ -106,17 +113,18 @@ function policy(){
  <section class="panel"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
 }
 function objects(){
- const rows=draft.objects.map((o,i)=>`<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(o.kind)}</td><td>${esc(o.value)}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
+ const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(o.kind)}</td><td>${esc(o.value)}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
  $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Object Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define una red, un equipo o un servicio para reutilizarlo en la política.','objects')}</div>`;
 }
 
-function modal(title,body,save,submit){
- dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close','Cerrar')}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${button('close',save?'Cancelar':'Cerrar')}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
+function modal(title,body,save,submit,extraAction=''){
+ dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close','Cerrar')}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${extraAction}${button('close',save?'Cancelar':'Cerrar')}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
  dlg.showModal();
  dlg.querySelector('form').onsubmit=async e=>{
   e.preventDefault();if(!submit)return;
-  const f=e.currentTarget,b=f.querySelector('.primary');b.disabled=true;
-  try{await submit(Object.fromEntries(new FormData(f)));dlg.close()}catch(e){notice(e.message)}finally{b.disabled=false}
+  const f=e.currentTarget,buttons=f.querySelectorAll('.actions button:not(:disabled)');
+  for(const b of buttons)b.disabled=true;
+  try{await submit(Object.fromEntries(new FormData(f)));dlg.close()}catch(e){notice(e.message)}finally{for(const b of buttons)b.disabled=false}
  };
 }
 function editItem(kind,i){
@@ -131,20 +139,31 @@ function editItem(kind,i){
  input('input','Interfaz de entrada',item.input,'text','placeholder="Any"')+input('output','Interfaz de salida',item.output,'text','placeholder="Any"')+
  `<div id="natTarget" class="wide">${input('target','Dirección de traducción',item.target,'text','')}</div>`+
  ['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join(''):
- select('kind','Tipo',[['address','Equipo, red o grupo IP'],['tcp','TCP'],['udp','UDP']],item.kind)+`<div class="wide">${input('value','Dirección, CIDR, lista de IP separadas por comas o puerto/rango',item.value)}</div>`;
+ select('objectType','Tipo de objeto',[['address','Equipo, red o grupo IP'],['service','Servicio (puerto)']],item.kind==='tcp'||item.kind==='udp'?'service':'address')+
+ `<div id="objectProtocol">${select('protocol','Protocolo',['tcp','udp'],item.kind==='udp'?'udp':'tcp')}</div>`+
+ `<div class="wide"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
+ `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
+ select('color','Color del icono',objectColors,item.color||'');
+ const deleteAction=!rule&&i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
  modal((i===undefined?'Crear ':'Editar ')+(rule?'regla':'objeto'),`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
   const copy=structuredClone(draft);
   if(rule){
    data.enabled=!!data.enabled;data.log=!!data.log;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];
+  }else{
+   data.kind=data.objectType==='service'?data.protocol:'address';
+   delete data.objectType;delete data.protocol;
+   if(!data.icon)delete data.icon;
+   if(!data.color)delete data.color;
+   if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error('Ya existe un objeto con ese nombre. Escribe otro nombre.');
   }
   const record={...data,id:item.id};
   if(i===undefined)copy[key].push(record);else copy[key][i]=record;
   await api('preview',{policy:copy});draft=copy;
   if(rule){selected=item.id;tab=['prerouting','postrouting'].includes(record.chain)?'nat':'filter'}
   changed()
- });
+ },deleteAction);
  if(rule){
   const chain=$('[name=chain]'),act=$('[name=action]');
   function updateAction(){
@@ -155,6 +174,21 @@ function editItem(kind,i){
    if($('#natTarget').hidden)$('[name=target]').value='';
   }
   chain.onchange=act.onchange=updateAction;updateAction()
+ }else{
+  const type=$('[name=objectType]'),protocol=$('#objectProtocol'),value=$('[name=value]');
+  const shape=$('[name=icon]'),color=$('[name=color]');
+  function updateIcon(){
+   $('#objectIconPreview').innerHTML=objectIcon({kind:type.value,icon:shape.value,color:color.value});
+  }
+  function updateObjectType(){
+   const service=type.value==='service';protocol.hidden=!service;
+   $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
+   $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080). Elige TCP o UDP arriba.':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
+   value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
+   updateIcon();
+  }
+  shape.onchange=color.onchange=updateIcon;
+  type.onchange=updateObjectType;updateObjectType()
  }
 }
 async function loadPage(id){
@@ -241,9 +275,15 @@ async function action(op,arg){
   const o=draft.objects[i];modal('Referencias de '+o.name,`<p>${uses(o).map(r=>esc(r.name)).join(', ')||'Sin referencias'}</p>`);return
  }
  if(op==='deleteObject'||op==='deleteRule'){
+  if(!edit())return;
   const list=op==='deleteObject'?draft.objects:draft.rules;
-  if(list===draft.objects&&uses(list[i]).length)throw Error('El objeto se utiliza en una regla');
-  if(confirm('¿Eliminar '+list[i].name+' del borrador?')){list.splice(i,1);changed()}return
+  if(list===draft.objects&&uses(list[i]).length)throw Error('Quita el objeto de las reglas que lo usan antes de eliminarlo.');
+  if(confirm('¿Eliminar «'+list[i].name+'» del borrador?')){
+   list.splice(i,1);
+   if(dlg.open)dlg.close();
+   changed();
+  }
+  return;
  }
  if(op==='up'||op==='down'){
   const list=draft.rules,dir=op==='up'?-1:1;let j=i+dir;
