@@ -8,13 +8,17 @@
 
 ## Instalar y arrancar
 
+El archivo [deploy/start-local.sh](deploy/start-local.sh) contiene las instrucciones del instalador. Puedes abrirlo como texto antes de ejecutarlo. En el comando de abajo, `sh` es el intérprete de comandos que lee y ejecuta ese archivo. La instalación no requiere Python.
+
+Al ejecutar el archivo se compila RunFW, se solicita `sudo` para instalar el binario y las unidades de systemd, se añade tu usuario al grupo `runfw` y se abre la consola. El motor queda habilitado para arrancar con el equipo.
+
 Si tienes RunFW abierto con `cargo run`, detén esa instancia con `Ctrl+C`. Desde la raíz del repositorio, ejecuta con tu usuario habitual:
 
 ```sh
 sh deploy/start-local.sh
 ```
 
-El script compila RunFW, instala el binario en `/usr/local/bin/runfw`, habilita el motor con systemd y abre la consola web conectada al socket `/run/runfw/engine.sock`. La compilación puede descargar las dependencias de Cargo en el primer arranque.
+La compilación puede descargar las dependencias de Cargo en el primer arranque.
 
 Abre [https://127.0.0.1:8443](https://127.0.0.1:8443). Si usas el certificado autofirmado, comprueba su huella SHA-256 con la que aparece en la terminal. En la primera instalación, usa el código temporal de la terminal para dar de alta al administrador. Si ya tenías una cuenta en ese repositorio, inicia sesión con ella.
 
