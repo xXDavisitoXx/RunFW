@@ -155,7 +155,7 @@ pub fn delete_table() -> Value {
 impl Policy {
     pub fn initial(web_ip: Option<IpAddr>, web_port: u16) -> Self {
         let mut policy = Self::default();
-        for chain in ["input", "forward", "output"] {
+        for chain in ["input", "forward"] {
             policy.drop_by_default.push(chain.into());
             let mut replies = Rule::allow(
                 &format!("return-{chain}"),
@@ -184,6 +184,19 @@ impl Policy {
                 policy.rules.push(nd);
             }
         }
+        let mut output_replies = Rule::allow(
+            "return-output",
+            "Conexiones establecidas y relacionadas",
+            "output",
+        );
+        output_replies.ct = "established,related".into();
+        policy.rules.push(output_replies);
+        let mut output_loopback = Rule::allow("loopback-output", "Loopback", "output");
+        output_loopback.output = "lo".into();
+        policy.rules.push(output_loopback);
+        policy
+            .rules
+            .push(Rule::allow("output-any", "Tráfico saliente", "output"));
         policy.set_web_access(web_ip, web_port);
         policy
     }
@@ -209,10 +222,10 @@ impl Policy {
             value: port.to_string(),
         };
         rule.comment = "Acceso HTTPS de RunFW. El puerto se actualiza desde Ajustes.".into();
-        if let Some(index) = self.rules.iter().position(|r| r.id == WEB_RULE) {
-            self.rules.remove(index);
-        }
-        self.rules.insert(0, rule);
+        self.rules.retain(|r| r.id != WEB_RULE);
+        let last_input = self.rules.iter().rposition(|r| r.chain == "input");
+        let index = last_input.map_or(0, |index| index + 1);
+        self.rules.insert(index, rule);
     }
 
     // The engine only accepts this typed model. No nft command comes from the client.
