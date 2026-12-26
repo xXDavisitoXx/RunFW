@@ -35,7 +35,7 @@ const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${p
 const date=t=>new Date(t*1000).toLocaleString('es-ES');
 const table=(fields,rows,id='')=>`<div class="scroll"><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`;
 const blank=()=>({objects:[],rules:[]});
-let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false;
+let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor;
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
 function notice(message){
  const box=$('#toast');
@@ -45,7 +45,7 @@ function notice(message){
 async function api(op,args={}){
  const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-RunFW':'1','X-CSRF-Token':user?.csrf||''},body:JSON.stringify({op,...args})});
  const data=await r.json().catch(()=>({error:`Error HTTP ${r.status}`}));
- if(r.status===401){user=null;dlg.close();gate(false)}
+ if(r.status===401){user=null;ruleEditor=null;dlg.close();gate(false)}
  if(!r.ok)throw Error(data.error||'No se pudo completar la operación');
  return data;
 }
@@ -65,16 +65,24 @@ function gate(setup){
 async function start(){
  const me=await api('me');user=me.user;
  if(!user)return gate(me.setup);
- page='policy';selected='';logRule='';dirty=false;state=null;draft=blank();
+ page='policy';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
  try{await reload()}catch(e){render();notice(e.message)}
 }
-async function reload(){
- state=await api('state');draft=structuredClone((state.pending?state.pending.next:(state.staged||state.active))||blank());dirty=false;render();
+async function reload(keepRuleEditor=false){
+ state=await api('state');draft=structuredClone((state.pending?state.pending.next:(state.staged||state.active))||blank());dirty=false;
+ if(!keepRuleEditor||!edit())ruleEditor=null;
+ render();
 }
 function edit(){return state&&!state.pending&&['admin','operator','editor'].includes(user.role)}
 function canApply(){return ['admin','operator'].includes(user.role)}
 function changed(){dirty=JSON.stringify(draft)!==JSON.stringify(state.staged||state.active||blank());render()}
-const objectName=id=>draft.objects.find(o=>o.id===id)?.name||'Any';
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+function operandText(operand){
+ if(typeof operand==='string')return draft.objects.find(o=>o.id===operand)?.name||'';
+ if(!operand)return '';
+ return operand.kind==='address'?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
+}
+const matchText=operand=>operandText(operand)||'Any';
 const uses=o=>draft.rules.filter(r=>[r.src,r.dst,r.service].includes(o.id));
 function render(){
  const sync=state?.sync||'error';
@@ -101,16 +109,18 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''}" data-row="${r.i}"><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(objectName(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(objectName(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(objectName(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0)}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1)}${mini('rule:'+r.i,'edit','Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit())}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''}" data-row="${r.i}"><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0)}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1)}${mini('rule:'+r.i,'edit','Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit())}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
  <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Object Explorer')}</div></div>
  ${table(['Nº','Nombre','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
- ${rows?'':empty('Sin reglas en esta vista','Crea objetos y añade la primera regla de la política.')}
+ ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">inet runfw · Base · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')} · Las demás tablas siguen activas</div></section>
- <section class="panel"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
+ <div id="rule-editor-slot"></div>
+ <section class="panel rule-details"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
+ if(ruleEditor)$('#rule-editor-slot').append(ruleEditor);
 }
 function objects(){
  const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(o.kind)}</td><td>${esc(o.value)}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
@@ -127,69 +137,200 @@ function modal(title,body,save,submit,extraAction=''){
   try{await submit(Object.fromEntries(new FormData(f)));dlg.close()}catch(e){notice(e.message)}finally{for(const b of buttons)b.disabled=false}
  };
 }
-function editItem(kind,i){
- const rule=kind==='rule',key=rule?'rules':'objects',item=draft[key][i]||{id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),enabled:true,chain:tab==='nat'?'prerouting':'input'};
- const options=service=>[['','Any'],...draft.objects.filter(o=>(o.kind!=='address')===service).map(o=>[o.id,o.name])];
- const fields=rule?
- select('chain','Cadena',['input','forward','output','prerouting','postrouting'],item.chain)+
- select('src','Origen',options(false),item.src)+select('dst','Destino',options(false),item.dst)+
- select('service','Servicio',options(true),item.service)+
- select('ct','Estado de conexión',[['','Any'],'new','established,related','established','related','invalid','untracked'],item.ct)+
- '<div class="flex wide">'+['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')+'</div>'+select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)+
- input('input','Interfaz de entrada',item.input,'text','placeholder="Any"')+input('output','Interfaz de salida',item.output,'text','placeholder="Any"')+
- `<div id="natTarget" class="wide">${input('target','Dirección de traducción',item.target,'text','')}</div>`+
- ['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join(''):
+function editObject(i){
+ const item=draft.objects[i]||{id:newId()};
+ const fields=
  select('objectType','Tipo de objeto',[['address','Equipo, red o grupo IP'],['service','Servicio (puerto)']],item.kind==='tcp'||item.kind==='udp'?'service':'address')+
  `<div id="objectProtocol">${select('protocol','Protocolo',['tcp','udp'],item.kind==='udp'?'udp':'tcp')}</div>`+
  `<div class="wide"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
  `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
  select('color','Color del icono',objectColors,item.color||'');
- const deleteAction=!rule&&i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
- modal((i===undefined?'Crear ':'Editar ')+(rule?'regla':'objeto'),`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
+ const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
+ modal(i===undefined?'Crear objeto':'Editar objeto',`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
   const copy=structuredClone(draft);
-  if(rule){
+  data.kind=data.objectType==='service'?data.protocol:'address';
+  delete data.objectType;delete data.protocol;
+  if(!data.icon)delete data.icon;
+  if(!data.color)delete data.color;
+  if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error('Ya existe un objeto con ese nombre. Escribe otro nombre.');
+  const record={...data,id:item.id};
+  if(i===undefined)copy.objects.push(record);else copy.objects[i]=record;
+  await api('preview',{policy:copy});draft=copy;changed()
+ },deleteAction);
+ const type=$('[name=objectType]'),protocol=$('#objectProtocol'),value=$('[name=value]');
+ const shape=$('[name=icon]'),color=$('[name=color]');
+ function updateIcon(){
+  $('#objectIconPreview').innerHTML=objectIcon({kind:type.value,icon:shape.value,color:color.value});
+ }
+ function updateObjectType(){
+  const service=type.value==='service';protocol.hidden=!service;
+  $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
+  $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080). Elige TCP o UDP arriba.':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
+  value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
+  updateIcon();
+ }
+ shape.onchange=color.onchange=updateIcon;
+ type.onchange=updateObjectType;updateObjectType()
+}
+function operandField(name,label,operand,editable){
+ const service=name==='service';
+ const reference=typeof operand==='string'?operand:'';
+ const examples=service?'443 (TCP) o UDP 5000-5010':'192.0.2.10 o 192.0.2.0/24';
+ return `<div class="operand-field" data-operand="${name}">
+  <label for="rule-${name}">${label}</label>
+  <div class="operand-control">
+   <input id="rule-${name}" name="${name}" value="${esc(operandText(operand))}" data-reference="${esc(reference)}"
+    placeholder="Any" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
+   <button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
+    aria-label="Elegir ${label.toLowerCase()} en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>
+  </div>
+  <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
+  <div class="object-picker panel" id="picker-${name}" hidden>
+   <div class="picker-heading"><strong>Object Explorer</strong><input type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
+   <div class="picker-results"></div>
+   <p class="muted picker-empty" role="status" hidden></p>
+  </div>
+ </div>`;
+}
+function readOperand(field){
+ if(field.dataset.reference)return field.dataset.reference;
+ const value=field.value.trim();
+ if(!value||value.toLowerCase()==='any')return '';
+ if(field.name!=='service')return {kind:'address',value};
+ const service=value.match(/^(tcp|udp)\s+(.+)$/i);
+ return service?{kind:service[1].toLowerCase(),value:service[2]}:{kind:'tcp',value};
+}
+function closePicker(form,focus=false){
+ const toggle=form.querySelector('[aria-expanded="true"]');
+ if(!toggle)return;
+ document.getElementById(toggle.getAttribute('aria-controls')).hidden=true;
+ toggle.setAttribute('aria-expanded','false');
+ if(focus)toggle.focus();
+}
+function editRule(i){
+ if(ruleEditor){
+  ruleEditor.querySelector(edit()?'[name=name]':'[data-op=closeRule]').focus();
+  return;
+ }
+ const editable=edit();
+ if(i===undefined&&!editable)return;
+ const item=draft.rules[i]||{id:newId(),enabled:true,chain:tab==='nat'?'prerouting':'input'};
+ const form=document.createElement('form');
+ form.className='panel rule-editor';
+ form.dataset.ruleId=i===undefined?'':item.id;
+ form.setAttribute('aria-labelledby','rule-editor-title');
+ form.innerHTML=`<div class="row bar"><h3 id="rule-editor-title">${i===undefined?'Nueva regla':editable?'Editar regla':'Detalles de la regla'}</h3>
+ ${mini('closeRule','close','Cerrar editor')}</div>
+ <fieldset class="rule-fields pad" ${editable?'':'disabled'}>
+  <div class="rule-grid">
+   ${input('name','Nombre',item.name,'text','required maxlength="80"')}
+   ${select('chain','Cadena',['input','forward','output','prerouting','postrouting'],item.chain)}
+   ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
+   ${operandField('src','Origen',item.src,editable)}
+   ${operandField('dst','Destino',item.dst,editable)}
+   ${operandField('service','Servicio',item.service,editable)}
+   ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any"')}
+   ${input('output','Interfaz de salida',item.output,'text','placeholder="Any"')}
+   ${select('ct','Estado de conexión',[['','Any'],'new','established,related','established','related','invalid','untracked'],item.ct)}
+   <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
+   <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
+   ${['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join('')}</div>
+   <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
+  </div>
+  ${editable?`<p class="red" role="alert" hidden></p><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
+ </fieldset>`;
+ ruleEditor=form;
+ $('#rule-editor-slot').append(form);
+ const {chain,action:act,target}=form.elements;
+ function updateAction(){
+  const allowed=chain.value==='prerouting'?['dnat']:chain.value==='postrouting'?['snat','masquerade']:['accept','drop','reject'];
+  for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
+  if(!allowed.includes(act.value))act.value=allowed[0];
+  target.closest('[data-nat-target]').hidden=!['snat','dnat'].includes(act.value);
+ }
+ chain.onchange=act.onchange=updateAction;
+ updateAction();
+
+ for(const group of form.querySelectorAll('[data-operand]')){
+  const field=form.elements[group.dataset.operand],toggle=group.querySelector('[data-picker]');
+  const picker=group.querySelector('.object-picker'),search=picker.querySelector('input');
+  const results=picker.querySelector('.picker-results'),message=picker.querySelector('.picker-empty');
+  field.oninput=()=>{field.dataset.reference=''};
+  function filterObjects(){
+   const query=search.value.trim().toLowerCase();
+   for(const option of results.children)option.hidden=!option.textContent.toLowerCase().includes(query);
+   message.textContent=results.children.length?'Sin coincidencias.':'Sin objetos compatibles.';
+   message.hidden=!!results.querySelector('button:not([hidden])');
+  }
+  search.oninput=filterObjects;
+  toggle.onclick=()=>{
+   const wasOpen=!picker.hidden;
+   closePicker(form);
+   if(wasOpen)return;
+   const objects=draft.objects.filter(o=>(o.kind!=='address')===(field.name==='service'));
+   results.innerHTML=objects.map(o=>`<button type="button" class="object" data-reference="${esc(o.id)}" title="${esc(o.name+' · '+o.value)}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?o.value:o.kind.toUpperCase()+' '+o.value)}</small></span></button>`).join('');
+   search.value='';
+   filterObjects();
+   picker.hidden=false;
+   toggle.setAttribute('aria-expanded','true');
+   search.focus();
+  };
+  results.onclick=e=>{
+   const option=e.target.closest('button');
+   if(!option)return;
+   field.dataset.reference=option.dataset.reference;
+   field.value=operandText(field.dataset.reference);
+   closePicker(form);
+   field.focus();
+  };
+ }
+ form.querySelector(editable?'[name=name]':'[data-op=closeRule]').focus();
+ if(!editable)return;
+ const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]');
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(fields.disabled||!edit())return;
+  closePicker(form);
+  problem.hidden=true;
+  const snapshot=JSON.stringify(draft);
+  try{
+   const data=Object.fromEntries(new FormData(form));
+   for(const key of ['src','dst','service'])data[key]=readOperand(form.elements[key]);
+   data.target=target.closest('[data-nat-target]').hidden?'':data.target;
    data.enabled=!!data.enabled;data.log=!!data.log;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];
-  }else{
-   data.kind=data.objectType==='service'?data.protocol:'address';
-   delete data.objectType;delete data.protocol;
-   if(!data.icon)delete data.icon;
-   if(!data.color)delete data.color;
-   if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error('Ya existe un objeto con ese nombre. Escribe otro nombre.');
-  }
-  const record={...data,id:item.id};
-  if(i===undefined)copy[key].push(record);else copy[key][i]=record;
-  await api('preview',{policy:copy});draft=copy;
-  if(rule){selected=item.id;tab=['prerouting','postrouting'].includes(record.chain)?'nat':'filter'}
-  changed()
- },deleteAction);
- if(rule){
-  const chain=$('[name=chain]'),act=$('[name=action]');
-  function updateAction(){
-   const allowed=chain.value==='prerouting'?['dnat']:chain.value==='postrouting'?['snat','masquerade']:['accept','drop','reject'];
-   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
-   if(!allowed.includes(act.value))act.value=allowed[0];
-   $('#natTarget').hidden=!['snat','dnat'].includes(act.value);
-   if($('#natTarget').hidden)$('[name=target]').value='';
-  }
-  chain.onchange=act.onchange=updateAction;updateAction()
- }else{
-  const type=$('[name=objectType]'),protocol=$('#objectProtocol'),value=$('[name=value]');
-  const shape=$('[name=icon]'),color=$('[name=color]');
-  function updateIcon(){
-   $('#objectIconPreview').innerHTML=objectIcon({kind:type.value,icon:shape.value,color:color.value});
-  }
-  function updateObjectType(){
-   const service=type.value==='service';protocol.hidden=!service;
-   $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
-   $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080). Elige TCP o UDP arriba.':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
-   value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
-   updateIcon();
-  }
-  shape.onchange=color.onchange=updateIcon;
-  type.onchange=updateObjectType;updateObjectType()
- }
+   const copy=structuredClone(draft),record={...data,id:item.id};
+   if(i===undefined)copy.rules.push(record);
+   else{
+    const index=copy.rules.findIndex(r=>r.id===item.id);
+    if(index===-1)throw Error('La regla se ha eliminado del borrador.');
+    copy.rules[index]=record;
+   }
+   fields.disabled=true;
+   await api('preview',{policy:copy});
+   if(ruleEditor!==form)return;
+   if(snapshot!==JSON.stringify(draft))throw Error('El borrador ha cambiado. Vuelve a guardar la regla.');
+   ruleEditor=null;
+   draft=copy;
+   selected=item.id;
+   tab=['prerouting','postrouting'].includes(record.chain)?'nat':'filter';
+   changed();
+   const index=draft.rules.findIndex(r=>r.id===item.id);
+   $(`[data-op="rule:${index}"]`)?.focus();
+  }catch(e){problem.textContent=e.message;problem.hidden=false}
+  finally{fields.disabled=false}
+ };
+ form.onkeydown=e=>{
+  if(e.key==='Enter'&&e.target.type==='search'&&e.target.closest('.object-picker'))e.preventDefault();
+ };
+}
+function closeRule(){
+ if(!ruleEditor)return;
+ const index=draft.rules.findIndex(r=>r.id===ruleEditor.dataset.ruleId);
+ ruleEditor.remove();
+ ruleEditor=null;
+ ($(`[data-op="rule:${index}"]`)||$('[data-op=rule]'))?.focus();
 }
 async function loadPage(id){
  const data=await api(id);if(page!==id)return;
@@ -259,8 +400,9 @@ async function action(op,arg){
   $('[data-op=theme]').outerHTML=theme();return
  }
  if(op==='close'){dlg.close();return}
- if(op==='logout'){if(dirty&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;location.reload();return}
- if(op==='refresh'){if(['logs','history','monitor','settings'].includes(page)){await loadPage(page);return}if(!dirty||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
+ if(op==='closeRule'){closeRule();return}
+ if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
+ if(op==='refresh'){if(['logs','history','monitor','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
  if(op==='page'){logRule='';page=arg;render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
  if(op==='tab'){tab=arg;policy();return}
@@ -270,7 +412,8 @@ async function action(op,arg){
   });return
  }
  if(op==='explorer'){explorer=!explorer;policy();return}
- if(op==='object'||op==='rule'){editItem(op,i);return}
+ if(op==='object'){editObject(i);return}
+ if(op==='rule'){editRule(i);return}
  if(op==='uses'){
   const o=draft.objects[i];modal('Referencias de '+o.name,`<p>${uses(o).map(r=>esc(r.name)).join(', ')||'Sin referencias'}</p>`);return
  }
@@ -306,9 +449,11 @@ async function action(op,arg){
  }
  if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
  if(op!=='discard'||state.staged)await api(op,{version:state.version,policy:op==='update'?draft:undefined});
- await reload()
+ await reload(op==='update')
 }
 document.addEventListener('click',e=>{
+ const openPicker=ruleEditor?.querySelector('[aria-expanded="true"]');
+ if(openPicker&&!openPicker.closest('[data-operand]').contains(e.target))closePicker(ruleEditor);
  const btn=e.target.closest('button[data-op]');
  if(btn){action(...btn.dataset.op.split(':')).catch(e=>notice(e.message));return}
  const row=e.target.closest('[data-row]');
@@ -322,11 +467,18 @@ document.addEventListener('click',e=>{
   $('#rules').closest('.scroll').scrollTo(left,top)
  }
 });
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&ruleEditor?.isConnected&&!dlg.open){
+  e.preventDefault();
+  if(ruleEditor.querySelector('[aria-expanded="true"]'))closePicker(ruleEditor,true);
+  else closeRule();
+ }
+});
 document.addEventListener('input',e=>{
  const id=e.target.dataset.filter;if(!id)return;
  const list=document.getElementById(id);if(!list)return;
  for(const el of list.children)el.hidden=!el.classList.contains('group')&&!el.textContent.toLowerCase().includes(e.target.value.toLowerCase())
 });
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}});
+window.addEventListener('beforeunload',e=>{if(dirty||ruleEditor&&edit()){e.preventDefault();e.returnValue=true}});
 start().catch(e=>notice(e.message));
 

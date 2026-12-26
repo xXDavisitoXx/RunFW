@@ -33,9 +33,9 @@ pub struct Rule {
     id: String,
     name: String,
     chain: String,
-    src: String,
-    dst: String,
-    service: String,
+    src: Operand,
+    dst: Operand,
+    service: Operand,
     input: String,
     output: String,
     action: String,
@@ -47,6 +47,13 @@ pub struct Rule {
     log: bool,
     enabled: bool,
     comment: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Operand {
+    Reference(String),
+    Inline { kind: String, value: String },
 }
 
 fn valid_id(id: &str) -> bool {
@@ -120,6 +127,16 @@ fn ports(value: &str) -> Result<Value> {
     }
 }
 
+fn compile_value(kind: &str, value: &str) -> Result<(&'static str, Value)> {
+    ensure(value.len() <= 2048, "Valor demasiado grande")?;
+    match kind {
+        "address" => addresses(value),
+        "tcp" => Ok(("tcp", ports(value)?)),
+        "udp" => Ok(("udp", ports(value)?)),
+        _ => Err("Tipo de objeto desconocido".into()),
+    }
+}
+
 fn matches(left: Value, right: Value) -> Value {
     json!({"match":{"op":"==","left":left,"right":right}})
 }
@@ -150,7 +167,6 @@ impl Policy {
             ensure(valid_id(&o.id) && ids.insert(&o.id), "Identificador de objeto inválido o duplicado")?;
             ensure(valid_text(&o.name, &o.comment), "Escribe un nombre de objeto (máximo 80 caracteres) y un comentario de hasta 256 caracteres")?;
             ensure(names.insert(o.name.to_lowercase()), "Ya existe un objeto con ese nombre. Escribe otro nombre")?;
-            ensure(o.value.len() <= 2048, "Objeto demasiado grande")?;
             ensure(
                 matches!(
                     o.icon.as_str(),
@@ -162,12 +178,7 @@ impl Policy {
                 matches!(o.color.as_str(), "" | "blue" | "green" | "amber" | "red" | "purple"),
                 "Color de objeto desconocido",
             )?;
-            let val = match o.kind.as_str() {
-                "address" => addresses(&o.value)?,
-                "tcp" => ("tcp", ports(&o.value)?),
-                "udp" => ("udp", ports(&o.value)?),
-                _ => return Err("Tipo de objeto desconocido".into()),
-            };
+            let val = compile_value(&o.kind, &o.value)?;
             objects.insert(&o.id, val);
         }
         let mut commands = vec![];
@@ -234,13 +245,27 @@ impl Policy {
                 )?;
                 expr.push(matches(json!({"meta":{"key":field}}), json!(iface)));
             }
-            for (field, id) in [("saddr", &r.src), ("daddr", &r.dst), ("dport", &r.service)] {
+            for (field, operand) in [("saddr", &r.src), ("daddr", &r.dst), ("dport", &r.service)] {
                 let negate = r.negate.iter().any(|n| n == field);
-                ensure(!negate || !id.is_empty(), "No se puede negar Any")?;
-                if id.is_empty() {
-                    continue;
-                }
-                let (proto, value) = objects.get(id).ok_or("Objeto en uso inexistente")?;
+                let inline;
+                let (proto, value) = match operand {
+                    Operand::Reference(id) if id.is_empty() => {
+                        ensure(!negate, "No se puede negar Any")?;
+                        continue;
+                    }
+                    Operand::Reference(id) => objects.get(id).ok_or("Objeto en uso inexistente")?,
+                    Operand::Inline { kind, value } => {
+                        inline = compile_value(kind, value).map_err(|error| {
+                            let label = match field {
+                                "saddr" => "Origen",
+                                "daddr" => "Destino",
+                                _ => "Servicio",
+                            };
+                            format!("{label}: {error}")
+                        })?;
+                        &inline
+                    }
+                };
                 ensure(
                     matches!(*proto, "tcp" | "udp") == (field == "dport"),
                     "Tipo de objeto incompatible",
@@ -276,7 +301,7 @@ impl Policy {
                     let fam = if addr.is_ipv4() { "ip" } else { "ip6" };
                     ensure(
                         family == Some(fam),
-                        "NAT requiere un objeto de la misma familia IP",
+                        "NAT requiere un origen o destino de la misma familia IP",
                     )?;
                     json!({(act):{"addr":addr,"family":fam}})
                 }
@@ -327,6 +352,37 @@ mod tests {
         assert_eq!(policy.compile(false).unwrap(), original.compile(false).unwrap());
     }
     #[test]
+    fn inline_values_compile_like_referenced_objects() {
+        let mut data = json!({
+            "objects":[
+                {"id":"source", "kind":"address", "name":"Red", "value":"192.0.2.0/24", "comment":""},
+                {"id":"target", "kind":"address", "name":"Equipo", "value":"192.0.2.10", "comment":""},
+                {"id":"service", "kind":"udp", "name":"Puertos", "value":"5000-5010", "comment":""}
+            ],
+            "rules":[{
+                "id":"a", "name":"Prueba", "chain":"prerouting",
+                "src":"source", "dst":"target", "service":"service",
+                "input":"", "output":"", "action":"dnat", "target":"192.0.2.50",
+                "enabled":true, "log":false, "comment":"", "negate":["dport"]
+            }]
+        });
+        let referenced: Policy = serde_json::from_value(data.clone()).unwrap();
+        data["rules"][0]["dst"] = json!({"kind":"address", "value":"192.0.2.10"});
+        data["rules"][0]["service"] = json!({"kind":"udp", "value":"5000-5010"});
+        data["objects"].as_array_mut().unwrap().truncate(1);
+        let inline: Policy = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&inline).unwrap(), data);
+        assert_eq!(inline.compile(false).unwrap(), referenced.compile(false).unwrap());
+
+        data["rules"][0]["dst"]["value"] = json!("::1");
+        let incompatible: Policy = serde_json::from_value(data.clone()).unwrap();
+        assert!(incompatible.compile(false).is_err());
+        data["rules"][0]["dst"]["value"] = json!("192.0.2.10");
+        data["rules"][0]["service"]["value"] = json!("5010-5000");
+        let invalid: Policy = serde_json::from_value(data).unwrap();
+        assert!(invalid.compile(false).is_err());
+    }
+    #[test]
     fn bounded_logging_does_not_change_verdict() {
         let mut p:Policy=serde_json::from_value(json!({"objects":[],"rules":[{"name":"drop","id":"a","chain":"input","src":"","dst":"","service":"","input":"","output":"","action":"drop","target":"","enabled":true,"log":true,"comment":""}]})).unwrap();
         let v = p.compile(true).unwrap();
@@ -335,7 +391,7 @@ mod tests {
         assert!(rules[7].to_string().contains("limit"));
         assert!(!rules[8].to_string().contains("limit"));
         assert!(rules[8].to_string().contains("drop"));
-        p.rules[0].src = "gone".into();
+        p.rules[0].src = Operand::Reference("gone".into());
         assert!(p.compile(false).is_err());
     }
 }
