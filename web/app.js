@@ -246,7 +246,7 @@ function editRule(i){
    ${['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join('')}</div>
    <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
   </div>
-  ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span><span class="problem-fixes"></span></div><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
+  ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span></div><div class="rule-fixes"><span>Rellenar rápidamente:</span><div class="problem-fixes">${['src','dst'].map(field=>`<span class="problem-fix-group"><span>${field==='src'?'Origen':'Destino'}</span><button type="button" class="problem-fix problem-fix-any" data-fix-field="${field}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${field}" data-fix-value="None">Usar None</button></span>`).join('')}</div></div><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
  </fieldset>`;
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
@@ -321,7 +321,7 @@ function editRule(i){
   const field=form.elements[fix.dataset.fixField];
   field.value=fix.dataset.fixValue;
   field.dataset.reference='';
-  problem.hidden=true;
+  if(problemMessage.textContent)problem.hidden=true;
   field.focus();
  };
  form.onsubmit=async e=>{
@@ -372,7 +372,7 @@ function editRule(i){
   }catch(e){
    const message=e.message||String(e),direction=message.match(/^(Origen|Destino):/),fieldName=direction?.[1]==='Origen'?'src':direction?.[1]==='Destino'?'dst':'';
    problemMessage.textContent=message;
-   problemFixes.innerHTML=fieldName?`<button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="None">Usar None</button>`:'';
+   problemFixes.innerHTML=fieldName?`<button type="button" class="problem-fix problem-fix-any" data-fix-field="${fieldName}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="None">Usar None</button>`:'';
    problem.hidden=false;
   }
   finally{fields.disabled=false}
