@@ -1,7 +1,8 @@
 use crate::{
     Result,
     auth::{self, Auth},
-    engine, ensure, now, tls,
+    engine::{self, Listen},
+    ensure, now, tls,
 };
 use axum::{
     Extension, Json, Router,
@@ -21,11 +22,6 @@ use std::{
 };
 use tokio::sync::{Mutex, Semaphore, watch};
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize, Debug)]
-struct Listen {
-    ip: String,
-    port: u16,
-}
 impl Listen {
     fn bind(&self) -> Result<Vec<TcpListener>> {
         ensure(self.port >= 1024, "Elige un puerto entre 1024 y 65535")?;
@@ -58,6 +54,33 @@ impl Listen {
         }
         Ok(listeners)
     }
+}
+
+async fn policy_command(
+    dir: &std::path::Path,
+    socket: Option<&std::path::Path>,
+    command: engine::Command,
+) -> Result<Value> {
+    match socket {
+        Some(path) => engine::call(path, command).await,
+        None => engine::local(&dir.join("editor.db"), command).await,
+    }
+}
+
+async fn rollback_listen(
+    dir: &std::path::Path,
+    socket: Option<&std::path::Path>,
+) -> Result<Option<Listen>> {
+    let response = policy_command(
+        dir,
+        socket,
+        engine::Command {
+            op: "rollback_listen".into(),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(serde_json::from_value(response["listen"].clone())?)
 }
 
 struct Bindings {
@@ -170,6 +193,19 @@ async fn request(
             let hash = auth::hash(pass.into()).await?;
             a = app.auth.lock().await;
             a.check_code(val(&v, "code"))?;
+            Auth::validate_name(name)?;
+            let _lock = app.serial.lock().await;
+            policy_command(
+                &app.dir,
+                app.socket.as_deref(),
+                engine::Command {
+                    op: "initial_policy".into(),
+                    actor: name.into(),
+                    listen: Some(bound.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
             a.add(name, "admin", hash)?;
             let _ = std::fs::remove_file(app.dir.join("activation"));
             "admin".to_owned()
@@ -244,13 +280,27 @@ async fn request(
                 b.trial.is_none() && target != b.confirmed,
                 "Ya configurado o cambio en curso",
             )?;
-            ensure(
-                target.port >= 1024 && (target.ip == "*" || target.ip.parse::<IpAddr>().is_ok()),
-                "Dirección o puerto inválido",
-            )?;
-            b.trial = Some((target.clone(), now() + 120));
+            if target.port != b.confirmed.port {
+                target.bind()?;
+            }
+            let _lock = app.serial.lock().await;
+            let result = policy_command(
+                &app.dir,
+                app.socket.as_deref(),
+                engine::Command {
+                    op: "begin_listen".into(),
+                    actor: user.name,
+                    listen: Some(target.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            let until = result["until"]
+                .as_u64()
+                .ok_or("Falta el plazo del cambio de escucha")?;
+            b.trial = Some((target.clone(), until));
             app.rebind.send_replace(target);
-            json!({})
+            json!({"until":until})
         }
         "confirm_listen" => {
             let mut b = app.bindings.lock().await;
@@ -260,10 +310,18 @@ async fn request(
                     .is_some_and(|(t, until)| t == bound && *until > now()),
                 "Accede mediante la nueva dirección",
             )?;
-            app.auth.lock().await.db.execute(
-                "REPLACE INTO settings VALUES('listen',?)",
-                [serde_json::to_string(bound)?],
-            )?;
+            let _lock = app.serial.lock().await;
+            policy_command(
+                &app.dir,
+                app.socket.as_deref(),
+                engine::Command {
+                    op: "confirm_listen".into(),
+                    actor: user.name,
+                    listen: Some(bound.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
             b.confirmed = bound.clone();
             b.trial = None;
             json!({})
@@ -288,10 +346,7 @@ async fn request(
             let mut c: engine::Command = serde_json::from_value(v)?;
             c.actor = user.name;
             c.peer = peer.to_string();
-            let result = match &app.socket {
-                Some(path) => engine::call(path, c).await?,
-                None => engine::local(&app.dir.join("editor.db"), c).await?,
-            };
+            let result = policy_command(&app.dir, app.socket.as_deref(), c).await?;
             if is_install {
                 *app.min_connection.lock().await = std::time::Instant::now();
             }
@@ -330,13 +385,27 @@ pub async fn serve(dir: PathBuf, socket: Option<PathBuf>) -> Result<()> {
             r.get(0)
         })
         .optional()?;
-    let confirmed = match saved {
-        Some(s) => serde_json::from_str(&s)?,
-        None => Listen {
+    let confirmed = match (rollback_listen(&dir, socket.as_deref()).await?, saved) {
+        (Some(listen), _) => listen,
+        (None, Some(s)) => serde_json::from_str(&s)?,
+        (None, None) => Listen {
             ip: if socket.is_some() { "*" } else { "127.0.0.1" }.into(),
             port: 8443,
         },
     };
+    if !auth.setup {
+        policy_command(
+            &dir,
+            socket.as_deref(),
+            engine::Command {
+                op: "initial_policy".into(),
+                actor: "system".into(),
+                listen: Some(confirmed.clone()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
     let (rebind, mut changes) = watch::channel(confirmed.clone());
     let app = Arc::new(App {
         min_connection: Mutex::new(std::time::Instant::now()),
@@ -360,8 +429,24 @@ pub async fn serve(dir: PathBuf, socket: Option<PathBuf>) -> Result<()> {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let mut b = timer.bindings.lock().await;
             if b.trial.as_ref().is_some_and(|(_, until)| *until <= now()) {
-                b.trial = None;
-                timer.rebind.send_replace(b.confirmed.clone());
+                let _lock = timer.serial.lock().await;
+                match rollback_listen(&timer.dir, timer.socket.as_deref()).await {
+                    Ok(confirmed) => {
+                        if let Some(confirmed) = confirmed {
+                            b.confirmed = confirmed;
+                        }
+                        b.trial = None;
+                        let confirmed = b.confirmed.clone();
+                        timer.rebind.send_if_modified(|current| {
+                            if *current == confirmed {
+                                return false;
+                            }
+                            *current = confirmed;
+                            true
+                        });
+                    }
+                    Err(e) => eprintln!("Restauración de escucha pendiente: {e}"),
+                }
             }
         }
     });
@@ -371,10 +456,15 @@ pub async fn serve(dir: PathBuf, socket: Option<PathBuf>) -> Result<()> {
             Ok(s) => s,
             Err(e) => {
                 let mut b = app.bindings.lock().await;
-                if b.trial.take().is_none() {
+                if b.trial.is_none() {
                     return Err(e);
                 }
                 eprintln!("No se pudo cambiar el puerto: {e}");
+                let _lock = app.serial.lock().await;
+                match rollback_listen(&app.dir, app.socket.as_deref()).await {
+                    Ok(_) => b.trial = None,
+                    Err(e) => eprintln!("Restauración de escucha pendiente: {e}"),
+                }
                 app.rebind.send_replace(b.confirmed.clone());
                 continue;
             }

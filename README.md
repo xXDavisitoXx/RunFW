@@ -29,7 +29,7 @@ En una máquina nueva, Cargo necesitará descargar primero las dependencias de `
 1. Comprueba en el navegador que la huella SHA-256 del certificado coincide con la que muestra la consola local. Si el navegador no permite comprobarla, utiliza un certificado de confianza antes de enviar secretos.
 2. Introduce el código temporal que aparece en el terminal o en el archivo privado `.runfw/activation`. Caduca a los 15 minutos. Si caduca antes de completar el alta, reinicia el proceso para generar otro.
 3. Crea el administrador. La contraseña requiere al menos 12 caracteres, una mayúscula, una minúscula y un símbolo. Se guarda un hash Argon2id con sal individual. Las sesiones residen en memoria y caducan tras 15 minutos de inactividad o a las 8 horas.
-4. Crea una dirección o red y un servicio en **Objetos**. En **Políticas**, crea una regla y revisa **JSON** y **Comparar** antes de pulsar **Update**.
+4. Revisa la política inicial en **Políticas**. Puedes crear direcciones, redes y servicios en **Objetos**, añadir reglas y revisar **JSON** y **Comparar** antes de pulsar **Update**.
 
 ## HTTPS y acceso inicial
 
@@ -37,7 +37,7 @@ Si tienes una CA interna, la opción preferente es preparar antes de arrancar un
 
 Si no hay archivo, el proceso genera un par único y un certificado autofirmado válido durante 365 días para localhost, 127.0.0.1 y ::1. Para agregar nombres o direcciones al generarlo, configura por ejemplo `RUNFW_SAN=fw.lab.example,192.0.2.10` antes del primer arranque. Un certificado autofirmado requiere comprobar su identidad por un canal de confianza. La consola permite sustituirlo en caliente desde **Ajustes**. Se validan formato, vigencia de la hoja, existencia de SAN, uso de servidor y coincidencia con la clave. Verifica por separado la cadena de confianza y la cobertura del nombre que utilizas.
 
-En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IPv6. Prepara la red de gestión y limita el acceso antes de arrancar. La escucha sigue activa después del alta. Configura la dirección de gestión en Ajustes. Se puede seleccionar una IP local o todas con `*` y un puerto de 1024 a 65535. Una IP concreta puede pertenecer a una interfaz de gestión. La selección por nombre de dispositivo queda pendiente. Tras cambiar la escucha hay 120 segundos para abrir la nueva URL, iniciar sesión si es necesario y confirmar desde Ajustes. Un cambio sin confirmar se pierde al reiniciar.
+En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IPv6. Prepara la red de gestión y limita el acceso antes de arrancar. La escucha sigue activa después del alta. Configura la dirección de gestión en Ajustes. Se puede seleccionar una IP local o todas con `*` y un puerto de 1024 a 65535. Una IP concreta puede pertenecer a una interfaz de gestión. La selección por nombre de dispositivo queda pendiente. Tras cambiar la escucha hay 120 segundos para abrir la nueva URL, iniciar sesión si es necesario y confirmar desde Ajustes. Si la política activa contiene **RunFW-Rule**, el motor prueba el puerto nuevo en esa regla. Al confirmar, también actualiza las revisiones guardadas que la incluyen. Si la prueba vence o se reinicia la consola, se recuperan la escucha y la regla confirmadas.
 
 ## Política y recuperación
 
@@ -51,7 +51,9 @@ En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IP
 | Confirmar | Requiere una conexión HTTPS abierta después de la instalación. Conserva una única versión anterior. |
 | Revertir ahora | Cancela la prueba y recupera la última política confirmada. |
 
-El motor serializa las operaciones y rechaza escrituras con una versión obsoleta. Las cadenas de filtrado comienzan en **accept**. Elige la política para input, forward y output desde **Cadenas**. Antes de usar drop revisa el acceso administrativo, loopback, tráfico de retorno e ICMP/ICMPv6. RunFW no añade excepciones de gestión automáticamente. Mantén acceso por consola durante las pruebas.
+Al crear el primer administrador, RunFW prepara una política inicial si la base de políticas está vacía. **Default Rule** descarta los paquetes que no coinciden con ninguna regla en input, forward y output. **RunFW-Rule** permite HTTPS en la dirección y el puerto de escucha. Las reglas iniciales también permiten loopback, tráfico establecido o relacionado y descubrimiento de vecinos IPv6. Añade antes de **Apply** las excepciones que necesite el equipo, por ejemplo SSH, DHCP o DNS. La activación usa la confirmación habitual de **Apply**.
+
+El motor serializa las operaciones y rechaza escrituras con una versión obsoleta. Elige la política para input, forward y output desde **Cadenas**. Mantén acceso por consola durante las pruebas.
 
 La tabla reservada es `inet runfw`. El motor valida un modelo de datos cerrado, genera JSON, ejecuta `nft -j -c -f -` y envía la transacción completa con `nft -j -f -`. La actualización recrea solo esa tabla y reinicia sus contadores. Una cadena sin hook identifica cada instalación. El motor comprueba el estado al consultar la política y antes de aplicar. Un escritor externo concurrente puede interferir entre la comprobación y el envío. Evita administrar esta tabla desde otros programas. Las demás tablas pueden modificar el resultado final del filtrado.
 

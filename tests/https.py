@@ -62,12 +62,18 @@ with tempfile.TemporaryDirectory() as tmp:
         call("setup", 400, code=code, **credentials)
         call("state", 400)
         csrf = call("me")["user"]["csrf"]
-        assert call("state")["sync"] == "editor"
-        policy = {"objects": [{"id":"a","kind":"address","value":"192.0.2.0/24",
-                               "name":"Test","comment":""}], "rules":[]}
-        call("update", version=0, policy=policy)
-        call("apply", 400, version=1)
-        call("discard", 400, version=0)
+        state = call("state")
+        assert state["sync"] == "editor" and state["active"] is None
+        policy = state["staged"]
+        assert policy["drop_by_default"] == ["input", "forward", "output"]
+        assert policy["rules"][0]["name"] == "RunFW-Rule"
+        assert policy["rules"][0]["service"] == {"kind": "tcp", "value": str(port)}
+        policy["objects"].append({"id":"a","kind":"address","value":"192.0.2.0/24",
+                                  "name":"Test","comment":""})
+        call("update", version=state["version"], policy=policy)
+        version = call("state")["version"]
+        call("apply", 400, version=version)
+        call("discard", 400, version=version - 1)
         call("add_user", name="reader", role="viewer", password=password, repeat=password)
         call("certificate", 400, cert="wrong", key="wrong")
         with tempfile.TemporaryDirectory() as tmp2:
@@ -83,16 +89,32 @@ with tempfile.TemporaryDirectory() as tmp:
         with socket.socket() as test:
             test.bind(("127.0.0.1",0))
             new_port = test.getsockname()[1]
+            call("listen", 400, listen={"ip":"127.0.0.1","port":new_port})
+            assert call("state")["staged"] == policy
         call("listen", listen={"ip":"127.0.0.1","port":new_port})
         port = new_port
         time.sleep(1)
         call("confirm_listen")
+        policy["rules"][0]["service"]["value"] = str(new_port)
+        assert call("state")["staged"] == policy
+        version = call("state")["version"]
         call("logout")
         call("login", name="reader", password=password)
         csrf = call("me")["user"]["csrf"]
         call("settings", 400)
-        call("discard", 400, version=1)
+        call("discard", 400, version=version)
         assert call("state")["staged"] == policy
+        call("logout")
+        call("login", name="admin", password=password)
+        csrf = call("me")["user"]["csrf"]
+        with socket.socket() as test:
+            test.bind(("127.0.0.1",0))
+            abandoned_port = test.getsockname()[1]
+        call("listen", listen={"ip":"127.0.0.1","port":abandoned_port})
+        port = abandoned_port
+        time.sleep(1)
+        assert call("settings")["trial"]
+        port = new_port
     finally:
         proc.terminate()
         proc.wait()
@@ -102,10 +124,29 @@ with tempfile.TemporaryDirectory() as tmp:
         call("login", name="admin", password=password)
         csrf = call("me")["user"]["csrf"]
         assert call("state")["staged"] == policy
-        call("discard", version=1)
+        call("discard", version=call("state")["version"])
         assert call("history")[0][2] == "discard"
         assert not call("state")["staged"]
         print("HTTPS, onboarding, CSRF, roles, TLS, escucha, persistencia y descarte OK")
+    finally:
+        proc.terminate()
+        proc.wait()
+    proc = launch()
+    try:
+        call("login", name="admin", password=password)
+        csrf = call("me")["user"]["csrf"]
+        assert call("state")["staged"] is None
+    finally:
+        proc.terminate()
+        proc.wait()
+    (base / "editor.db").rename(base / "editor.db.bak")
+    port = 8443
+    proc = launch()
+    try:
+        assert not call("me")["setup"]
+        call("login", name="admin", password=password)
+        csrf = call("me")["user"]["csrf"]
+        assert call("state")["staged"]["rules"][0]["name"] == "RunFW-Rule"
     finally:
         proc.terminate()
         proc.wait()

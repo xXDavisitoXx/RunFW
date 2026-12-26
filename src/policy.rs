@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
+const WEB_RULE: &str = "runfw-web-access";
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -87,7 +89,9 @@ fn addresses(value: &str) -> Result<(&'static str, Value)> {
             "Separa IPv4 e IPv6 en objetos distintos",
         )?;
         members.push(if let Some(len) = len {
-            let n: u32 = len.parse().map_err(|_| "Prefijo CIDR inválido. Ejemplo: 192.168.100.0/24")?;
+            let n: u32 = len
+                .parse()
+                .map_err(|_| "Prefijo CIDR inválido. Ejemplo: 192.168.100.0/24")?;
             ensure(n <= bits, "Prefijo CIDR inválido")?;
             let raw = match ip {
                 IpAddr::V4(v) => u32::from(v) as u128,
@@ -133,6 +137,9 @@ fn compile_value(kind: &str, value: &str) -> Result<(&'static str, Value)> {
         "address" => addresses(value),
         "tcp" => Ok(("tcp", ports(value)?)),
         "udp" => Ok(("udp", ports(value)?)),
+        "icmpv6" if value == "neighbor-discovery" => {
+            Ok(("icmpv6", json!({"set":[133,134,135,136]})))
+        }
         _ => Err("Tipo de objeto desconocido".into()),
     }
 }
@@ -146,6 +153,68 @@ pub fn delete_table() -> Value {
 }
 
 impl Policy {
+    pub fn initial(web_ip: Option<IpAddr>, web_port: u16) -> Self {
+        let mut policy = Self::default();
+        for chain in ["input", "forward", "output"] {
+            policy.drop_by_default.push(chain.into());
+            let mut replies = Rule::allow(
+                &format!("return-{chain}"),
+                "Conexiones establecidas y relacionadas",
+                chain,
+            );
+            replies.ct = "established,related".into();
+            policy.rules.push(replies);
+            if chain != "forward" {
+                let mut local = Rule::allow(&format!("loopback-{chain}"), "Loopback", chain);
+                if chain == "input" {
+                    local.input = "lo".into();
+                } else {
+                    local.output = "lo".into();
+                }
+                policy.rules.push(local);
+                let mut nd = Rule::allow(
+                    &format!("nd-{chain}"),
+                    "Descubrimiento de vecinos IPv6",
+                    chain,
+                );
+                nd.service = Operand::Inline {
+                    kind: "icmpv6".into(),
+                    value: "neighbor-discovery".into(),
+                };
+                policy.rules.push(nd);
+            }
+        }
+        policy.set_web_access(web_ip, web_port);
+        policy
+    }
+
+    pub fn has_web_rule(&self) -> bool {
+        self.rules.iter().any(|r| r.id == WEB_RULE)
+    }
+
+    pub fn set_web_access(&mut self, ip: Option<IpAddr>, port: u16) {
+        let mut rule = Rule::allow(WEB_RULE, "RunFW-Rule", "input");
+        if let Some(ip) = ip {
+            rule.dst = Operand::Inline {
+                kind: "address".into(),
+                value: if ip.is_unspecified() {
+                    format!("{ip}/0")
+                } else {
+                    ip.to_string()
+                },
+            };
+        }
+        rule.service = Operand::Inline {
+            kind: "tcp".into(),
+            value: port.to_string(),
+        };
+        rule.comment = "Acceso HTTPS de RunFW. El puerto se actualiza desde Ajustes.".into();
+        if let Some(index) = self.rules.iter().position(|r| r.id == WEB_RULE) {
+            self.rules.remove(index);
+        }
+        self.rules.insert(0, rule);
+    }
+
     // The engine only accepts this typed model. No nft command comes from the client.
     pub fn compile(&self, replace: bool) -> Result<Value> {
         ensure(
@@ -164,9 +233,18 @@ impl Policy {
         let mut names = HashSet::new();
         let mut objects = HashMap::new();
         for o in &self.objects {
-            ensure(valid_id(&o.id) && ids.insert(&o.id), "Identificador de objeto inválido o duplicado")?;
-            ensure(valid_text(&o.name, &o.comment), "Escribe un nombre de objeto (máximo 80 caracteres) y un comentario de hasta 256 caracteres")?;
-            ensure(names.insert(o.name.to_lowercase()), "Ya existe un objeto con ese nombre. Escribe otro nombre")?;
+            ensure(
+                valid_id(&o.id) && ids.insert(&o.id),
+                "Identificador de objeto inválido o duplicado",
+            )?;
+            ensure(
+                valid_text(&o.name, &o.comment),
+                "Escribe un nombre de objeto (máximo 80 caracteres) y un comentario de hasta 256 caracteres",
+            )?;
+            ensure(
+                names.insert(o.name.to_lowercase()),
+                "Ya existe un objeto con ese nombre. Escribe otro nombre",
+            )?;
             ensure(
                 matches!(
                     o.icon.as_str(),
@@ -175,7 +253,10 @@ impl Policy {
                 "Icono de objeto desconocido",
             )?;
             ensure(
-                matches!(o.color.as_str(), "" | "blue" | "green" | "amber" | "red" | "purple"),
+                matches!(
+                    o.color.as_str(),
+                    "" | "blue" | "green" | "amber" | "red" | "purple"
+                ),
                 "Color de objeto desconocido",
             )?;
             let val = compile_value(&o.kind, &o.value)?;
@@ -267,7 +348,7 @@ impl Policy {
                     }
                 };
                 ensure(
-                    matches!(*proto, "tcp" | "udp") == (field == "dport"),
+                    matches!(*proto, "tcp" | "udp" | "icmpv6") == (field == "dport"),
                     "Tipo de objeto incompatible",
                 )?;
                 if field != "dport" {
@@ -277,6 +358,13 @@ impl Policy {
                     )?;
                 }
                 let op = if negate { "!=" } else { "==" };
+                let field = if *proto == "icmpv6" {
+                    ensure(family != Some("ip"), "Familias IP incompatibles")?;
+                    family = Some("ip6");
+                    "type"
+                } else {
+                    field
+                };
                 expr.push(json!({"match":{"op":op,"left":{"payload":{"protocol":proto,"field":field}},"right":value}}));
             }
             expr.push(json!({"counter":null}));
@@ -319,6 +407,28 @@ impl Policy {
     }
 }
 
+impl Rule {
+    fn allow(id: &str, name: &str, chain: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            chain: chain.into(),
+            src: Operand::Reference(String::new()),
+            dst: Operand::Reference(String::new()),
+            service: Operand::Reference(String::new()),
+            input: String::new(),
+            output: String::new(),
+            action: "accept".into(),
+            target: String::new(),
+            ct: String::new(),
+            negate: vec![],
+            enabled: true,
+            log: false,
+            comment: String::new(),
+        }
+    }
+}
+
 fn rule(r: &Rule, expr: Vec<Value>) -> Value {
     json!({"add":{"rule":{"family":"inet","table":"runfw","chain":r.chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
 }
@@ -349,7 +459,10 @@ mod tests {
         customized["objects"][0]["color"] = json!("purple");
         let policy: Policy = serde_json::from_value(customized.clone()).unwrap();
         assert_eq!(serde_json::to_value(&policy).unwrap(), customized);
-        assert_eq!(policy.compile(false).unwrap(), original.compile(false).unwrap());
+        assert_eq!(
+            policy.compile(false).unwrap(),
+            original.compile(false).unwrap()
+        );
     }
     #[test]
     fn inline_values_compile_like_referenced_objects() {
@@ -372,7 +485,10 @@ mod tests {
         data["objects"].as_array_mut().unwrap().truncate(1);
         let inline: Policy = serde_json::from_value(data.clone()).unwrap();
         assert_eq!(serde_json::to_value(&inline).unwrap(), data);
-        assert_eq!(inline.compile(false).unwrap(), referenced.compile(false).unwrap());
+        assert_eq!(
+            inline.compile(false).unwrap(),
+            referenced.compile(false).unwrap()
+        );
 
         data["rules"][0]["dst"]["value"] = json!("::1");
         let incompatible: Policy = serde_json::from_value(data.clone()).unwrap();

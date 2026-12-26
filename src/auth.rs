@@ -125,14 +125,18 @@ impl Auth {
         )
     }
 
-    pub fn add(&mut self, name: &str, role: &str, hash: String) -> Result<()> {
+    pub fn validate_name(name: &str) -> Result<()> {
         ensure(
             (2..=40).contains(&name.len())
                 && name
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)),
             "Usuario inválido",
-        )?;
+        )
+    }
+
+    pub fn add(&mut self, name: &str, role: &str, hash: String) -> Result<()> {
+        Self::validate_name(name)?;
         ensure(
             matches!(role, "admin" | "operator" | "editor" | "auditor" | "viewer"),
             "Rol desconocido",

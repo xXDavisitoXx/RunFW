@@ -6,7 +6,7 @@ use crate::{
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
+use std::{net::IpAddr, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -23,6 +23,27 @@ pub struct Command {
     pub actor: String,
     #[serde(default)]
     pub peer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<Listen>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Listen {
+    pub ip: String,
+    pub port: u16,
+}
+
+impl Listen {
+    fn address(&self) -> Option<IpAddr> {
+        self.ip.parse().ok()
+    }
+
+    fn validate(&self) -> Result<()> {
+        ensure(
+            self.port >= 1024 && (self.ip == "*" || self.address().is_some()),
+            "Dirección o puerto inválido",
+        )
+    }
 }
 
 #[derive(Default, Serialize, Deserialize, Clone)]
@@ -34,6 +55,8 @@ struct State {
     can_revert: bool,
     snapshot: Option<Value>,
     pending: Option<Pending>,
+    #[serde(default)]
+    listen: Option<Listen>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -44,6 +67,8 @@ struct Pending {
     peer: String,
     snapshot: Option<Value>,
     reverting: bool,
+    #[serde(default)]
+    listen: Option<Listen>,
 }
 
 fn open(path: &Path) -> Result<Connection> {
@@ -201,6 +226,10 @@ async fn recover(db: &mut Connection, boot: bool, force: bool) -> Result<()> {
     {
         return Ok(());
     }
+    if !boot && s.pending.as_ref().is_some_and(|p| p.tag.is_empty()) {
+        s.pending = None;
+        return save(db, &mut s, "system", "rollback");
+    }
     let actual = current().await?;
     if actual != s.snapshot {
         let own_trial = s
@@ -229,8 +258,143 @@ async fn recover(db: &mut Connection, boot: bool, force: bool) -> Result<()> {
     Ok(())
 }
 
+async fn start_trial(
+    db: &mut Connection,
+    s: &mut State,
+    c: &Command,
+    next: Option<Policy>,
+    listen: Option<Listen>,
+    install_policy: bool,
+) -> Result<()> {
+    if install_policy {
+        ensure(
+            current().await? == s.snapshot,
+            "Cambios externos detectados",
+        )?;
+    }
+    let tag = if install_policy {
+        format!("runfw-{}", token())
+    } else {
+        String::new()
+    };
+    s.pending = Some(Pending {
+        next: next.clone(),
+        tag: tag.clone(),
+        until: now() + 120,
+        peer: c.peer.clone(),
+        snapshot: s.snapshot.clone(),
+        reverting: c.op == "revert",
+        listen,
+    });
+    if install_policy {
+        save(db, s, &c.actor, "prepare")?;
+        let actual = match install(&next, &s.snapshot, &tag).await {
+            Ok(v) => v,
+            Err(e) => {
+                recover(db, false, true).await?;
+                return Err(e);
+            }
+        };
+        s.pending.as_mut().unwrap().snapshot = actual;
+    }
+    save(db, s, &c.actor, &c.op)
+}
+
+fn sync_web_rule(s: &State, mut policy: Policy) -> Policy {
+    if let Some(listen) = &s.listen
+        && (policy.has_web_rule()
+            || s.staged
+                .as_ref()
+                .or(s.active.as_ref())
+                .is_some_and(Policy::has_web_rule))
+    {
+        policy.set_web_access(listen.address(), listen.port);
+    }
+    policy
+}
+
+async fn listen_command(
+    db: &mut Connection,
+    mut s: State,
+    c: Command,
+    live: bool,
+) -> Result<Value> {
+    if c.op == "rollback_listen" {
+        if s.pending.as_ref().is_some_and(|p| p.listen.is_some()) {
+            recover(db, false, true).await?;
+        }
+        return Ok(json!({"listen":s.listen}));
+    }
+    let target = c.listen.clone().ok_or("Falta la dirección de escucha")?;
+    target.validate()?;
+    if c.op == "begin_listen" {
+        ensure(s.pending.is_none(), "Hay una instalación pendiente")?;
+        let mut next = s.active.clone();
+        if let Some(policy) = &mut next
+            && policy.has_web_rule()
+        {
+            policy.set_web_access(target.address(), target.port);
+        }
+        let install_policy = live && next != s.active;
+        start_trial(db, &mut s, &c, next, Some(target), install_policy).await?;
+        return Ok(json!({"until":s.pending.as_ref().unwrap().until}));
+    }
+    if s.pending.is_none() && s.listen.as_ref() == Some(&target) {
+        return Ok(json!({}));
+    }
+    let trial = s.pending.take().ok_or("Sin cambio de escucha pendiente")?;
+    ensure(
+        trial.listen.as_ref() == Some(&target) && trial.until > now(),
+        "Cambio de escucha caducado o distinto del solicitado",
+    )?;
+    if !trial.tag.is_empty() {
+        ensure(
+            owned(&trial.snapshot, &trial.next, &trial.tag) && current().await? == trial.snapshot,
+            "Cambios externos detectados",
+        )?;
+    }
+    s.active = trial.next;
+    s.snapshot = trial.snapshot;
+    for policy in [&mut s.staged, &mut s.previous].into_iter().flatten() {
+        if policy.has_web_rule() {
+            policy.set_web_access(target.address(), target.port);
+        }
+    }
+    s.listen = Some(target);
+    save(db, &mut s, &c.actor, &c.op)?;
+    Ok(json!({}))
+}
+
 async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> {
     let mut s = load(db)?;
+    if matches!(
+        c.op.as_str(),
+        "begin_listen" | "confirm_listen" | "rollback_listen"
+    ) {
+        return listen_command(db, s, c, live).await;
+    }
+    if c.op == "initial_policy" {
+        let edited: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM audit WHERE event IN ('initial_policy','update','discard'))",
+            [],
+            |r| r.get(0),
+        )?;
+        if !edited
+            && s.pending.is_none()
+            && s.active.is_none()
+            && s.staged.is_none()
+            && !s.can_revert
+        {
+            let listen = c.listen.ok_or("Falta la dirección de escucha")?;
+            listen.validate()?;
+            let policy = Policy::initial(listen.address(), listen.port);
+            policy.compile(false)?;
+            s.listen = Some(listen);
+            s.staged = Some(policy);
+            save(db, &mut s, &c.actor, &c.op)?;
+        }
+        return Ok(json!({}));
+    }
     if c.op == "monitor" {
         ensure(live, "Solo disponible con el motor conectado")?;
         let tables = nft(&["-j", "list", "tables"], vec![]).await?;
@@ -276,14 +440,11 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         };
         return Ok(
             json!({"version":s.version,"active":s.active,"staged":s.staged,"previous":s.previous,
-            "can_revert":s.can_revert,"pending":s.pending.as_ref().map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"now":now()}),
+            "can_revert":s.can_revert,"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"now":now()}),
         );
     }
     if c.op == "preview" {
-        return c
-            .policy
-            .ok_or("Falta política")?
-            .compile(s.active.is_some());
+        return sync_web_rule(&s, c.policy.ok_or("Falta política")?).compile(s.active.is_some());
     }
     ensure(
         c.version == s.version,
@@ -294,6 +455,10 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         "Usuario inválido",
     )?;
     if s.pending.is_some() {
+        ensure(
+            s.pending.as_ref().is_some_and(|p| p.listen.is_none()),
+            "Confirma primero el cambio de escucha en Ajustes",
+        )?;
         ensure(live, "Motor desconectado")?;
         if c.op == "cancel" {
             recover(db, false, true).await?;
@@ -319,7 +484,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
     } else {
         match c.op.as_str() {
             "update" => {
-                let p = c.policy.ok_or("Falta la política")?;
+                let p = sync_web_rule(&s, c.policy.ok_or("Falta la política")?);
                 let data = serde_json::to_vec(&p.compile(s.active.is_some())?)?;
                 if live {
                     nft(&["-j", "-c", "-f", "-"], data).await?;
@@ -339,30 +504,8 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                 } else {
                     Some(s.staged.clone().ok_or("Primero pulsa Update")?)
                 };
-                ensure(
-                    current().await? == s.snapshot,
-                    "Cambios externos detectados",
-                )?;
-                let tag = format!("runfw-{}", token());
-                s.pending = Some(Pending {
-                    next: next.clone(),
-                    tag: tag.clone(),
-                    until: now() + 120,
-                    peer: c.peer,
-                    snapshot: None,
-                    reverting,
-                });
-                save(db, &mut s, &c.actor, "prepare")?;
-                let actual = match install(&next, &s.snapshot, &tag).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        recover(db, false, true).await?;
-                        return Err(e);
-                    }
-                };
-                if let Some(p) = s.pending.as_mut() {
-                    p.snapshot = actual;
-                }
+                start_trial(db, &mut s, &c, next, None, true).await?;
+                return Ok(json!({}));
             }
             _ => return Err("Operación inválida".into()),
         }
@@ -441,7 +584,7 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
                 let (mut stream,_)=conn?;
                 let Ok(Ok(data))=timeout(Duration::from_secs(2),read_frame(&mut stream,600_000)).await else{continue};
                 let Ok(cmd)=serde_json::from_slice::<Command>(&data) else{continue};
-                let transition=matches!(cmd.op.as_str(),"apply"|"revert"|"confirm"|"cancel");
+                let transition=matches!(cmd.op.as_str(),"apply"|"revert"|"confirm"|"cancel"|"begin_listen"|"confirm_listen"|"rollback_listen");
                 let started=tokio::time::Instant::now();
                 let reply=match dispatch(&mut db,cmd,true).await{
                     Ok(v)=>json!({"result":v}),Err(e)=>json!({"error":e.to_string()})
@@ -478,6 +621,7 @@ mod tests {
             peer: "a".into(),
             version,
             policy: (op == "update").then(sample),
+            listen: None,
         }
     }
 
@@ -520,6 +664,75 @@ mod tests {
             parent
         );
         assert!(current().await.unwrap().is_none());
+        let listen = |port| {
+            Some(Listen {
+                ip: "*".into(),
+                port,
+            })
+        };
+        let mut initial = open(Path::new(":memory:")).unwrap();
+        let mut setup = cmd("initial_policy", 0);
+        setup.listen = listen(8443);
+        dispatch(&mut initial, setup.clone(), true).await.unwrap();
+        dispatch(&mut initial, setup, true).await.unwrap();
+        let seeded = load(&initial).unwrap();
+        assert_eq!(seeded.version, 1);
+        assert_eq!(seeded.staged, Some(Policy::initial(None, 8443)));
+        assert!(current().await.unwrap().is_none());
+        dispatch(&mut initial, cmd("apply", seeded.version), true)
+            .await
+            .unwrap();
+        let mut confirm = cmd("confirm", load(&initial).unwrap().version);
+        confirm.peer = "b".into();
+        dispatch(&mut initial, confirm, true).await.unwrap();
+        let mut change = cmd("begin_listen", 0);
+        change.listen = listen(9443);
+        dispatch(&mut initial, change.clone(), true).await.unwrap();
+        let trial = load(&initial).unwrap().pending.unwrap();
+        assert_eq!(trial.next, Some(Policy::initial(None, 9443)));
+        assert_eq!(current().await.unwrap(), trial.snapshot);
+        let snapshot = trial.snapshot.unwrap();
+        let web_rule = snapshot["nftables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rule"]["comment"] == "runfw-runfw-web-access")
+            .unwrap();
+        assert!(
+            web_rule["rule"]["expr"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| {
+                    e["match"]["left"]["payload"] == json!({"protocol":"tcp","field":"dport"})
+                        && e["match"]["right"] == 9443
+                })
+        );
+        dispatch(&mut initial, cmd("rollback_listen", 0), true)
+            .await
+            .unwrap();
+        let restored = load(&initial).unwrap();
+        assert_eq!(restored.active, Some(Policy::initial(None, 8443)));
+        assert_eq!(current().await.unwrap(), restored.snapshot);
+        change.listen = Some(Listen {
+            ip: "192.0.2.10".into(),
+            port: 9443,
+        });
+        dispatch(&mut initial, change.clone(), true).await.unwrap();
+        change.op = "confirm_listen".into();
+        dispatch(&mut initial, change.clone(), true).await.unwrap();
+        let confirmed = load(&initial).unwrap();
+        assert_eq!(
+            confirmed.active,
+            Some(Policy::initial(Some("192.0.2.10".parse().unwrap()), 9443))
+        );
+        assert_eq!(confirmed.listen, change.listen);
+        assert!(confirmed.pending.is_none());
+        assert_eq!(current().await.unwrap(), confirmed.snapshot);
+        nft(&["delete", "table", "inet", "runfw"], vec![])
+            .await
+            .unwrap();
+
         let mut db = open(Path::new(":memory:")).unwrap();
         macro_rules! invoke {
             ($op:expr) => {{

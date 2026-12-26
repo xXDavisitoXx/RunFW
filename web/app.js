@@ -35,6 +35,7 @@ const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${p
 const date=t=>new Date(t*1000).toLocaleString('es-ES');
 const table=(fields,rows,id='')=>`<div class="scroll"><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`;
 const blank=()=>({objects:[],rules:[]});
+const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor;
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
 function notice(message){
@@ -109,7 +110,7 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''}" data-row="${r.i}"><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0)}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1)}${mini('rule:'+r.i,'edit','Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit())}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''}" data-row="${r.i}"><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -117,7 +118,7 @@ function policy(){
  <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Object Explorer')}</div></div>
  ${table(['Nº','Nombre','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
- <div class="bar muted">inet runfw · Base · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')} · Las demás tablas siguen activas</div></section>
+ <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
  <section class="panel rule-details"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
  if(ruleEditor)$('#rule-editor-slot').append(ruleEditor);
@@ -197,6 +198,7 @@ function readOperand(field){
  const value=field.value.trim();
  if(!value||value.toLowerCase()==='any')return '';
  if(field.name!=='service')return {kind:'address',value};
+ if(value.toLowerCase()==='icmpv6 neighbor-discovery')return {kind:'icmpv6',value:'neighbor-discovery'};
  const service=value.match(/^(tcp|udp)\s+(.+)$/i);
  return service?{kind:service[1].toLowerCase(),value:service[2]}:{kind:'tcp',value};
 }
@@ -212,9 +214,9 @@ function editRule(i){
   ruleEditor.querySelector(edit()?'[name=name]':'[data-op=closeRule]').focus();
   return;
  }
- const editable=edit();
- if(i===undefined&&!editable)return;
  const item=draft.rules[i]||{id:newId(),enabled:true,chain:tab==='nat'?'prerouting':'input'};
+ const editable=edit()&&!managedWebRule(item);
+ if(i===undefined&&!editable)return;
  const form=document.createElement('form');
  form.className='panel rule-editor';
  form.dataset.ruleId=i===undefined?'':item.id;
@@ -380,9 +382,9 @@ async function loadPage(id){
  $('#listenForm').onsubmit=e=>{
   e.preventDefault();const o=Object.fromEntries(new FormData(e.target));o.port=Number(o.port);
   modal('Cambiar acceso HTTPS',`<p>Abre la nueva dirección y confirma el cambio en Ajustes. Si la dirección está ocupada se conservará la anterior. Al elegir * se escuchará en todas las redes.</p>`,'Cambiar',async()=>{
-   await api('listen',{listen:o});
+   const {until}=await api('listen',{listen:o});
    const host=['*','0.0.0.0','::'].includes(o.ip)?location.hostname:o.ip.includes(':')?`[${o.ip}]`:o.ip;
-   $('#view').innerHTML=`<div class="banner">Abre <strong>https://${esc(host)}:${o.port}</strong> y confirma en Ajustes antes de 120 segundos.</div>`
+   $('#view').innerHTML=`<div class="banner">Abre <strong>https://${esc(host)}:${o.port}</strong> y confirma en Ajustes antes de ${date(until)}.</div>`
   })
  };
  $('#certForm').onsubmit=async e=>{
@@ -407,7 +409,7 @@ async function action(op,arg){
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
  if(op==='tab'){tab=arg;policy();return}
  if(op==='defaults'){
-  modal('Políticas de cadena','<p>Decisión para los paquetes que no coinciden con ninguna regla. Un drop en input puede bloquear la consola. Asegura antes el tráfico de gestión, retorno y loopback.</p>'+['input','forward','output'].map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?'Guardar':null,async o=>{
+  modal('Default Rule','<p>Decisión para los paquetes que no coinciden con ninguna regla de la cadena.</p>'+['input','forward','output'].map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?'Guardar':null,async o=>{
    draft.drop_by_default=Object.keys(o).filter(k=>o[k]==='drop');changed()
   });return
  }
@@ -420,6 +422,7 @@ async function action(op,arg){
  if(op==='deleteObject'||op==='deleteRule'){
   if(!edit())return;
   const list=op==='deleteObject'?draft.objects:draft.rules;
+  if(list===draft.rules&&managedWebRule(list[i]))return;
   if(list===draft.objects&&uses(list[i]).length)throw Error('Quita el objeto de las reglas que lo usan antes de eliminarlo.');
   if(confirm('¿Eliminar «'+list[i].name+'» del borrador?')){
    list.splice(i,1);
@@ -441,7 +444,7 @@ async function action(op,arg){
   modal('Crear usuario',input('name','Usuario')+select('role','Rol',['viewer','auditor','editor','operator','admin'])+input('password','Contraseña','','password')+input('repeat','Repetir contraseña','','password'),'Crear',async o=>{await api('add_user',o);render()});return
  }
  if(op==='remove'){if(confirm('¿Eliminar el usuario '+arg+'?')){await api('remove_user',{name:arg});render()}return}
- if(op==='confirm_listen'){await api(op);render();return}
+ if(op==='confirm_listen'){await api(op);await reload();return}
  if(op==='discard'&&!confirm('¿Descartar el borrador local y la actualización pendiente de todos los usuarios?'))return;
  if(op==='apply'||op==='revert'){
   const p=op==='apply'?state.staged:state.previous;
