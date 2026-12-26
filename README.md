@@ -51,7 +51,7 @@ En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IP
 | Confirmar | Requiere una conexión HTTPS abierta después de la instalación. Conserva una única versión anterior. |
 | Revertir ahora | Cancela la prueba y recupera la última política confirmada. |
 
-Al crear el primer administrador, RunFW prepara una política inicial si la base de políticas está vacía. **Default Rule** descarta los paquetes que no coinciden con ninguna regla en input, forward y output. **RunFW-Rule** permite HTTPS en la dirección y el puerto de escucha. Las reglas iniciales también permiten loopback, tráfico establecido o relacionado y descubrimiento de vecinos IPv6. Añade antes de **Apply** las excepciones que necesite el equipo, por ejemplo SSH, DHCP o DNS. La activación usa la confirmación habitual de **Apply**.
+Al crear el primer administrador, RunFW prepara una política inicial si la base de políticas está vacía. En input, las reglas de conexiones establecidas, loopback, descubrimiento IPv6 y HTTPS van antes de **Input Default Rule**, que descarta al final el resto del tráfico. Forward permite las conexiones establecidas y descarta el resto por defecto. **Output Default Rule** permite todo el tráfico saliente. Añade antes de **Apply** las excepciones que necesite el equipo, por ejemplo SSH o DHCP. La activación usa la confirmación habitual de **Apply**.
 
 El motor serializa las operaciones y rechaza escrituras con una versión obsoleta. Elige la política para input, forward y output desde **Cadenas**. Mantén acceso por consola durante las pruebas.
 

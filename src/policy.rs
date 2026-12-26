@@ -184,20 +184,26 @@ impl Policy {
                 policy.rules.push(nd);
             }
         }
-        let mut output_replies = Rule::allow(
-            "return-output",
-            "Conexiones establecidas y relacionadas",
+        policy.rules.push(Rule::allow(
+            "output-default-allow",
+            "Output Default Rule",
             "output",
-        );
-        output_replies.ct = "established,related".into();
-        policy.rules.push(output_replies);
-        let mut output_loopback = Rule::allow("loopback-output", "Loopback", "output");
-        output_loopback.output = "lo".into();
-        policy.rules.push(output_loopback);
-        policy
-            .rules
-            .push(Rule::allow("output-any", "Tráfico saliente", "output"));
+        ));
         policy.set_web_access(web_ip, web_port);
+        let drop = Rule {
+            id: "default-input-drop".into(),
+            name: "Input Default Rule".into(),
+            chain: "input".into(),
+            action: "drop".into(),
+            ..Rule::allow("default-input-drop", "Input Default Rule", "input")
+        };
+        let index = policy
+            .rules
+            .iter()
+            .rposition(|r| r.chain == "input")
+            .unwrap()
+            + 1;
+        policy.rules.insert(index, drop);
         policy
     }
 
@@ -226,6 +232,12 @@ impl Policy {
         let last_input = self.rules.iter().rposition(|r| r.chain == "input");
         let index = last_input.map_or(0, |index| index + 1);
         self.rules.insert(index, rule);
+        let default_drop = self.rules.iter().position(|r| r.id == "default-input-drop");
+        if let Some(index) = default_drop {
+            let rule = self.rules.remove(index);
+            let last_input = self.rules.iter().rposition(|r| r.chain == "input").unwrap() + 1;
+            self.rules.insert(last_input, rule);
+        }
     }
 
     // The engine only accepts this typed model. No nft command comes from the client.
