@@ -62,7 +62,7 @@ const table=(fields,rows,id='')=>{
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
-let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
+let user,state,draft,page='policy',tab='filter',explorer=true,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
@@ -120,7 +120,7 @@ function render(){
  const sync=state?.sync||'error';
  const status={editor:'Editor local · sin aplicar',ok:'Sincronizado',drift:'Cambios externos',error:'Motor no disponible'}[sync];
  const waiting=state?.pending;
- root.innerHTML=`<div class="shell"><aside>${brand}<small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='monitor'?user.role==='admin'&&state?.sync!=='editor':id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
+ root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?'Expandir barra lateral':'Reducir barra lateral')}</div><small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='monitor'?user.role==='admin'&&state?.sync!=='editor':id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
  <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit','Cerrar sesión')}</div></aside>
  <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${sync==='ok'?'green':sync==='editor'?'amber':'red'}">${status}</span>${mini('refresh','refresh','Recargar')}${theme()}</div></header>
  <div class="content">
@@ -525,6 +525,7 @@ async function action(op,arg){
  if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
  if(op==='refresh'){if(['logs','history','monitor','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
  if(op==='page'){logRule='';page=arg;render();return}
+ if(op==='sidebar'){sidebarCollapsed=!sidebarCollapsed;localStorage.runfwSidebarCollapsed=String(sidebarCollapsed);render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
  if(op==='tab'){tab=arg;policy();return}
  if(op==='defaults'){
