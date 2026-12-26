@@ -133,7 +133,7 @@ function policy(){
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
- <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
+ <div class="row bar"><div class="actions">${button('rule','Nueva regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Comentario','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -473,6 +473,13 @@ async function action(op,arg){
   user.preferences={...(user.preferences||{}),theme:document.documentElement.classList.toggle('dark')?'dark':'light'};
   localStorage.runfwTheme=user.preferences.theme;savePreferences();
   $('[data-op=theme]').outerHTML=theme();return
+ }
+ if(op==='resetView'){
+  user.preferences={...(user.preferences||{})};
+  delete user.preferences.columnOrder;delete user.preferences.columnWidths;delete user.preferences.theme;
+  try{localStorage.removeItem('runfwPolicyColumnOrder');for(const key of Object.keys(localStorage))if(key.startsWith('runfwTableWidths:'))localStorage.removeItem(key);localStorage.removeItem('runfwTheme')}catch{}
+  document.documentElement.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
+  savePreferences();policy();return
  }
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
