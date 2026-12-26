@@ -127,7 +127,7 @@ function render(){
  ${waiting?`<div class="banner row"><strong>Política temporal hasta ${date(waiting.until)}. Confirma desde una conexión HTTPS nueva.</strong><div>${button('cancel','Revertir ahora','','',!canApply())}${button('confirm','Confirmar','','primary',!canApply())}</div></div>`:''}
  ${!state?'<div class="banner">No se pudo consultar el motor. Comprueba el servicio y el socket de RunFW.</div>':''}
  <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
- ${['policy','objects'].includes(page)?`<div class="actions">${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||!!state?.staged||dirty||!!waiting||sync!=='ok')}${button('update','Update','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
+ ${['policy','objects'].includes(page)?`<div class="actions">${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||!!state?.staged||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
  else if(page==='objects')objects();
@@ -146,7 +146,7 @@ function policy(){
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
- <div class="row bar"><div class="actions">${button('rule','Nueva regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
+ <div class="row bar"><div class="actions">${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -287,7 +287,8 @@ function editRule(i){
  chainToggle.onclick=()=>{chainMenu.hidden=!chainMenu.hidden;chainToggle.setAttribute('aria-expanded',String(!chainMenu.hidden));};
  chainMenu.onclick=e=>{const option=e.target.closest('[data-chain]');if(!option)return;chain.value=option.dataset.chain;chain.dispatchEvent(new Event('change',{bubbles:true}));updateChain();chainMenu.hidden=true;chainToggle.setAttribute('aria-expanded','false');};
  updateChain();
- const ctAny=form.elements.ctAny,ctNone=form.elements.ctNone,ctOptions=[...form.querySelectorAll('[name="ct"]')],ctToggle=form.querySelector('.ct-toggle'),ctMenu=form.querySelector('.ct-menu');
+ const ctField=form.querySelector('.ct-field');
+ const ctAny=form.elements.ctAny,ctNone=form.elements.ctNone,ctOptions=[...ctField.querySelectorAll('[name="ct"]')],ctToggle=ctField.querySelector('.ct-toggle'),ctMenu=ctField.querySelector('.ct-menu');
  function updateCt(event){const changed=event?.target;if(changed===ctAny&&ctAny.checked){ctNone.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed===ctNone&&ctNone.checked){ctAny.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed&&ctOptions.includes(changed)&&changed.checked){ctAny.checked=false;ctNone.checked=false;}else if(!ctAny.checked&&!ctNone.checked&&!ctOptions.some(option=>option.checked)){ctNone.checked=true;}ctToggle.textContent=ctAny.checked?'Any':ctNone.checked?'None':ctOptions.filter(o=>o.checked).map(o=>o.value).join(', ')||'None';ctMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));}
  ctToggle.onclick=()=>{ctMenu.hidden=!ctMenu.hidden;ctToggle.setAttribute('aria-expanded',String(!ctMenu.hidden));};
  ctMenu.onclick=e=>e.stopPropagation();
@@ -368,7 +369,7 @@ function editRule(i){
  }
  form.querySelector(editable?'[name=name]':'[data-op=closeRule]').focus();
  if(!editable)return;
- const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]'),problemMessage=problem.querySelector('.problem-message'),problemFixes=problem.querySelector('.problem-fixes');
+ const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]'),problemMessage=problem.querySelector('.problem-message'),problemFixes=form.querySelector('.problem-fixes');
  form.onclick=e=>{
   const fix=e.target.closest('[data-fix-field]');
   if(!fix)return;
@@ -424,6 +425,7 @@ function editRule(i){
    changed();
    const index=draft.rules.findIndex(r=>r.id===item.id);
    $(`[data-op="rule:${index}"]`)?.focus();
+   notice(i===undefined?'Regla añadida al borrador. Pulsa «Guardar política» para conservarla.':'Regla actualizada en el borrador. Pulsa «Guardar política» para conservarla.');
   }catch(e){
    const message=e.message||String(e),direction=message.match(/^(Origen|Destino):/),fieldName=direction?.[1]==='Origen'?'src':direction?.[1]==='Destino'?'dst':'';
    problemMessage.textContent=message;
@@ -575,7 +577,7 @@ async function action(op,arg){
  }
  if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
  await api(op,{version:state.version,policy:op==='update'?draft:undefined});
- await reload(op==='update')
+ await reload()
 }
 document.addEventListener('click',e=>{
  const openPicker=ruleEditor?.querySelector('[aria-expanded="true"]');
