@@ -2,6 +2,20 @@
 
 Consola HTTPS para administrar una tabla de nftables en Linux. Primera versión para laboratorio. El motor y el servidor están escritos en Rust seguro. El ejecutable incorpora HTML, CSS y JavaScript sin CDN. No se necesita un servidor de base de datos.
 
+## Arrancar con nftables
+
+Consulta la [guía de instalación](instalacion.md) para ver los requisitos, cómo volver a abrir la consola y cómo diagnosticar problemas de conexión.
+
+En Linux con systemd, nftables, Cargo y un compilador C, detén cualquier instancia anterior de RunFW y ejecuta desde el repositorio con tu usuario habitual.
+
+```sh
+sh deploy/start-local.sh
+```
+
+El script compila RunFW, instala y habilita el motor, añade tu usuario al grupo `runfw` y abre la consola conectada en [https://127.0.0.1:8443](https://127.0.0.1:8443). Pedirá `sudo` para la instalación. El motor sigue activo al cerrar la consola. Para volver a abrirla desde el repositorio, ejecuta `sg runfw -c '/usr/local/bin/runfw web'`.
+
+La consola reutiliza `.runfw/web.db` y el certificado local. El motor usa `/var/lib/runfw-engine` para su política. Las políticas del editor local usan una base aparte. Si ya hay una tabla `inet runfw` administrada por otro motor, revisa su política y su configuración antes de cambiar de instalación. El modo web escucha inicialmente en todas las interfaces. Consulta [HTTPS y acceso inicial](#https-y-acceso-inicial) para configurar la dirección de gestión.
+
 ## Probar el editor sin privilegios
 
 Con Rust, Cargo y una herramienta de compilación C disponibles, desde la raíz del proyecto ejecuta lo siguiente.
@@ -45,7 +59,7 @@ SQLite registra primero la intención de aplicar. Si se pierde acceso, deja tran
 
 ## Servicios para Linux con systemd
 
-Las unidades de [deploy](deploy/) son plantillas. El proyecto no crea usuarios, instala programas, habilita servicios ni modifica el arranque automáticamente. Revisa las plantillas en una máquina virtual con consola de recuperación antes de habilitarlas. Están preparadas para el binario de `cargo build --release --locked` ubicado en `/usr/local/bin/runfw`, controlado por root.
+Las unidades de [deploy](deploy/) están preparadas para el binario de `cargo build --release --locked` ubicado en `/usr/local/bin/runfw`, controlado por root. El script de inicio local instala el motor y su unidad de restauración. Revisa las unidades en una máquina virtual con consola de recuperación antes de habilitar los servicios.
 
 | Proceso | Cuenta y grupo | Responsabilidad |
 | --- | --- | --- |
