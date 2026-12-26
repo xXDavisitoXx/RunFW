@@ -34,6 +34,7 @@ const button=(id,label,k='',cls='',disabled=false,title=label)=>`<button type="b
 const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
 const input=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const select=(key,label,values,current)=>`<label>${label}<select name="${key}">${values.map(v=>{const [key,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${current===key?'selected':''}>${esc(label)}</option>`}).join('')}</select></label>`;
+const chainInfo={input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',prerouting:'Antes de decidir el destino del tráfico',postrouting:'Después de decidir el destino del tráfico'};
 const empty=(title,text,k='policy')=>`<div class="empty">${icon(k)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p></div>`;
 const brand=`<div class="brand">${icon('shield')}<span>RunFW</span></div>`;
 const theme=()=>mini('theme',document.documentElement.classList.contains('dark')?'sun':'moon','Cambiar tema');
@@ -135,7 +136,7 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="10">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="4">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="5">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="6">${esc(r.ct||'Any')}</td><td data-col="7"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="8">${r.log?'✓':'—'}</td><td data-col="9">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="10"><span class="chain-name">${h.toUpperCase()} · ${rules.length}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="4">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="5">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="6">${esc(r.ct||'Any')}</td><td data-col="7"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="8">${r.log?'✓':'—'}</td><td data-col="9">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -258,7 +259,7 @@ function editRule(i){
  <fieldset class="rule-fields pad" ${editable?'':'disabled'}>
   <div class="rule-grid">
    ${input('name','Nombre',item.name,'text','required maxlength="80"')}
-   ${select('chain','Cadena',['input','forward','output','prerouting','postrouting'],item.chain)}
+   ${select('chain','Cadena',Object.entries(chainInfo).map(([key,description])=>[key,`${key} — ${description}`]),item.chain)}
    ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
