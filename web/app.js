@@ -36,7 +36,7 @@ const date=t=>new Date(t*1000).toLocaleString('es-ES');
 const table=(fields,rows,id='')=>`<div class="scroll"><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`;
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
-let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor;
+let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
 function notice(message){
  const box=$('#toast');
@@ -110,7 +110,7 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''}" data-row="${r.i}"><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -529,6 +529,40 @@ document.addEventListener('click',e=>{
   const search=$('[data-filter=rules]');search.value=filter;search.dispatchEvent(new Event('input',{bubbles:true}));
   $('#rules').closest('.scroll').scrollTo(left,top)
  }
+});
+document.addEventListener('dragstart',e=>{
+ const row=e.target.closest('tr[draggable="true"][data-row]');
+ if(!row||!edit())return;
+ draggedRuleId=draft.rules[Number(row.dataset.row)]?.id||'';
+ if(!draggedRuleId){e.preventDefault();return}
+ e.dataTransfer.effectAllowed='move';
+ e.dataTransfer.setData('text/plain',draggedRuleId);
+ row.classList.add('dragging');
+});
+document.addEventListener('dragover',e=>{
+ const row=e.target.closest('tr[draggable="true"][data-row]');
+ if(!draggedRuleId||!row||row.dataset.chain!==draft.rules.find(r=>r.id===draggedRuleId)?.chain)return;
+ e.preventDefault();
+ e.dataTransfer.dropEffect='move';
+ document.querySelectorAll('tr.drag-over').forEach(el=>el.classList.remove('drag-over'));
+ row.classList.add('drag-over');
+});
+document.addEventListener('drop',e=>{
+ const row=e.target.closest('tr[draggable="true"][data-row]');
+ if(!draggedRuleId||!row||row.dataset.chain!==draft.rules.find(r=>r.id===draggedRuleId)?.chain)return;
+ e.preventDefault();
+ const targetId=draft.rules[Number(row.dataset.row)]?.id;
+ if(!targetId||targetId===draggedRuleId)return;
+ const from=draft.rules.findIndex(r=>r.id===draggedRuleId);
+ const [moved]=draft.rules.splice(from,1);
+ let to=draft.rules.findIndex(r=>r.id===targetId);
+ if(e.clientY>row.getBoundingClientRect().top+row.offsetHeight/2)to++;
+ draft.rules.splice(to,0,moved);
+ changed();
+});
+document.addEventListener('dragend',()=>{
+ draggedRuleId='';
+ document.querySelectorAll('tr.dragging,tr.drag-over').forEach(el=>el.classList.remove('dragging','drag-over'));
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&ruleEditor?.isConnected&&!dlg.open){
