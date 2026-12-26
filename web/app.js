@@ -33,7 +33,12 @@ const theme=()=>mini('theme',document.documentElement.classList.contains('dark')
 const pages={monitor:'Monitor',policy:'Políticas',objects:'Objetos',logs:'Logs',history:'Historial',settings:'Ajustes'};
 const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${ph}" aria-label="${ph}">`;
 const date=t=>new Date(t*1000).toLocaleString('es-ES');
-const table=(fields,rows,id='')=>`<div class="scroll"><table><thead><tr>${fields.map(f=>`<th>${f}</th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`;
+const table=(fields,rows,id='')=>{
+ const key=`runfwTableWidths:${id||fields.join('|')}`;
+ let widths={};try{widths=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+ const defaults=id==='rules'?[54,190,230,110,110,155,145,90,58,150]:fields.map(()=>130);
+ return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}"><colgroup>${fields.map((_,i)=>`<col style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${fields.map((f,i)=>`<th>${f}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`
+};
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
@@ -110,13 +115,13 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="9">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="10">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td class="rule-comment">${esc(r.comment||'—')}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
  <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
- ${table(['Nº','Nombre','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
+ ${table(['Nº','Nombre','Comentario','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
@@ -530,6 +535,53 @@ document.addEventListener('click',e=>{
   $('#rules').closest('.scroll').scrollTo(left,top)
  }
 });
+let columnResize=null;
+document.addEventListener('pointerdown',e=>{
+ const handle=e.target.closest('.col-resizer');
+ if(!handle)return;
+ if(e.detail>1)return;
+ const table=handle.closest('table'),col=table?.querySelectorAll('col')[Number(handle.dataset.column)];
+ if(!col)return;
+ const width=col.getBoundingClientRect().width;
+ if(!table.dataset.widthsInitialized){
+  const cols=[...table.querySelectorAll('col')],tableWidth=table.getBoundingClientRect().width;
+  cols.forEach(c=>c.style.width=`${c.getBoundingClientRect().width}px`);
+  table.style.width=`${tableWidth}px`;table.dataset.widthsInitialized='true';
+ }
+ columnResize={handle,col,table,startX:e.clientX,startWidth:width};
+ table.classList.add('resizing');handle.setPointerCapture(e.pointerId);e.preventDefault();
+});
+document.addEventListener('dblclick',e=>{
+ const handle=e.target.closest('.col-resizer');
+ if(!handle)return;
+ const table=handle.closest('table'),index=Number(handle.dataset.column),col=table?.querySelectorAll('col')[index];
+ if(!col)return;
+ const cells=[...table.querySelectorAll(`tr > :nth-child(${index+1})`)];
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ let width=54;
+ for(const cell of cells){
+  const style=getComputedStyle(cell);
+  ctx.font=style.font;
+  const text=cell.innerText||cell.textContent||'';
+  width=Math.max(width,ctx.measureText(text).width+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+12);
+ }
+ width=Math.ceil(Math.min(width,700));col.style.width=`${width}px`;
+ try{localStorage.setItem(table.dataset.widthKey,JSON.stringify([...table.querySelectorAll('col')].map(c=>Math.round(c.getBoundingClientRect().width))))}catch{}
+});
+document.addEventListener('pointermove',e=>{
+ if(!columnResize)return;
+ const width=Math.max(54,columnResize.startWidth+e.clientX-columnResize.startX);
+ columnResize.col.style.width=`${width}px`;
+});
+document.addEventListener('pointerup',()=>{
+ if(!columnResize)return;
+ const {table,handle}=columnResize;table.classList.remove('resizing');
+ const widths=[...table.querySelectorAll('col')].map(col=>Math.round(col.getBoundingClientRect().width));
+ try{localStorage.setItem(table.dataset.widthKey,JSON.stringify(widths))}catch{}
+ columnResize=null;
+});
+document.addEventListener('pointercancel',()=>{if(columnResize){columnResize.table.classList.remove('resizing');columnResize=null}});
 document.addEventListener('dragstart',e=>{
  const row=e.target.closest('tr[draggable="true"][data-row]');
  if(!row||!edit())return;
