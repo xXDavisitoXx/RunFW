@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert state["sync"] == "editor" and state["active"] is None
         policy = state["staged"]
         assert policy["drop_by_default"] == ["input", "forward", "output"]
-        assert policy["rules"][0]["name"] == "RunFW-Rule"
+        assert policy["rules"][0]["name"] == "RunFW Web Acces Rule"
         assert policy["rules"][0]["service"] == {"kind": "tcp", "value": str(port)}
         policy["objects"].append({"id":"a","kind":"address","value":"192.0.2.0/24",
                                   "name":"Test","comment":""})
@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not call("me")["setup"]
         call("login", name="admin", password=password)
         csrf = call("me")["user"]["csrf"]
-        assert call("state")["staged"]["rules"][0]["name"] == "RunFW-Rule"
+        assert call("state")["staged"]["rules"][0]["name"] == "RunFW Web Acces Rule"
     finally:
         proc.terminate()
         proc.wait()

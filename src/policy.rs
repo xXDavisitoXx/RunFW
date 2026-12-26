@@ -212,7 +212,7 @@ impl Policy {
     }
 
     pub fn set_web_access(&mut self, ip: Option<IpAddr>, port: u16) {
-        let mut rule = Rule::allow(WEB_RULE, "RunFW-Rule", "input");
+        let mut rule = Rule::allow(WEB_RULE, "RunFW Web Acces Rule", "input");
         if let Some(ip) = ip {
             rule.dst = Operand::Inline {
                 kind: "address".into(),
