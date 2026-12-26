@@ -259,7 +259,7 @@ function editRule(i){
  <fieldset class="rule-fields pad" ${editable?'':'disabled'}>
   <div class="rule-grid">
    ${input('name','Nombre',item.name,'text','required maxlength="80"')}
-   ${select('chain','Cadena',Object.entries(chainInfo).map(([key,description])=>[key,`${key} — ${description}`]),item.chain)}
+   <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${Object.keys(chainInfo).map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${Object.entries(chainInfo).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
    ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
@@ -277,6 +277,11 @@ function editRule(i){
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
  const {chain,action:act,target}=form.elements;
+ const chainToggle=form.querySelector('.chain-toggle'),chainMenu=form.querySelector('.chain-menu');
+ function updateChain(){chainToggle.innerHTML=`<span>${chain.value}</span><small class="ct-option-description">${chainInfo[chain.value]}</small>`;chainMenu.querySelectorAll('.chain-option').forEach(option=>option.classList.toggle('selected',option.dataset.chain===chain.value));}
+ chainToggle.onclick=()=>{chainMenu.hidden=!chainMenu.hidden;chainToggle.setAttribute('aria-expanded',String(!chainMenu.hidden));};
+ chainMenu.onclick=e=>{const option=e.target.closest('[data-chain]');if(!option)return;chain.value=option.dataset.chain;chain.dispatchEvent(new Event('change',{bubbles:true}));updateChain();chainMenu.hidden=true;chainToggle.setAttribute('aria-expanded','false');};
+ updateChain();
  const ctAny=form.elements.ctAny,ctNone=form.elements.ctNone,ctOptions=[...form.querySelectorAll('[name="ct"]')],ctToggle=form.querySelector('.ct-toggle'),ctMenu=form.querySelector('.ct-menu');
  function updateCt(event){const changed=event?.target;if(changed===ctAny&&ctAny.checked){ctNone.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed===ctNone&&ctNone.checked){ctAny.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed&&ctOptions.includes(changed)&&changed.checked){ctAny.checked=false;ctNone.checked=false;}else if(!ctAny.checked&&!ctNone.checked&&!ctOptions.some(option=>option.checked)){ctNone.checked=true;}ctToggle.textContent=ctAny.checked?'Any':ctNone.checked?'None':ctOptions.filter(o=>o.checked).map(o=>o.value).join(', ')||'None';ctMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));}
  ctToggle.onclick=()=>{ctMenu.hidden=!ctMenu.hidden;ctToggle.setAttribute('aria-expanded',String(!ctMenu.hidden));};
