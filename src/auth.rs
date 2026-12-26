@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn allows(&self, op: &str) -> bool {
         match op {
-            "state" | "preview" | "me" | "logout" => true,
+            "state" | "preview" | "me" | "logout" | "preferences" => true,
             "logs" | "history" => self.role != "viewer",
             "update" | "discard" => matches!(self.role.as_str(), "admin" | "operator" | "editor"),
             "apply" | "revert" | "confirm" | "cancel" => {
@@ -177,6 +177,19 @@ impl Auth {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?)
+    }
+
+    pub fn preferences(&self, name: &str) -> Result<Value> {
+        Ok(self.db.query_row("SELECT value FROM settings WHERE key=?", [format!("profile:{name}")], |row| row.get::<_, String>(0))
+            .optional()?
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_else(|| json!({})))
+    }
+
+    pub fn save_preferences(&self, name: &str, value: &Value) -> Result<()> {
+        ensure(value.is_object() && value.to_string().len() <= 16384, "Preferencias inválidas")?;
+        self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![format!("profile:{name}"), value.to_string()])?;
+        Ok(())
     }
 
     pub fn login(&mut self, name: String, role: String) -> Result<String> {

@@ -35,13 +35,24 @@ const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${p
 const date=t=>new Date(t*1000).toLocaleString('es-ES');
 const table=(fields,rows,id='')=>{
  const key=`runfwTableWidths:${id||fields.join('|')}`;
- let widths={};try{widths=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+ let widths=user?.preferences?.columnWidths?.[id]||{};
+ if(!Object.keys(widths).length)try{widths=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
  const defaults=id==='rules'?[54,190,230,110,110,155,145,90,58,150]:fields.map(()=>130);
- return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}"><colgroup>${fields.map((_,i)=>`<col style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${fields.map((f,i)=>`<th>${f}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${rows}</tbody></table></div>`
+ let order=fields.map((_,i)=>i);
+ if(id==='rules'){const saved=user?.preferences?.columnOrder||(()=>{try{return JSON.parse(localStorage.getItem('runfwPolicyColumnOrder')||'null')}catch{return null}})();if(Array.isArray(saved)&&saved.length===fields.length&&new Set(saved).size===fields.length&&saved.every(i=>Number.isInteger(i)&&i>=0&&i<fields.length))order=saved}
+ const reorder=id==='rules';
+ const reorderRows=rows.replace(/(<tr[^>]*>)([\s\S]*?)(<\/tr>)/g,(whole,start,cells,end)=>{
+  if(!start.includes('data-row='))return whole;
+  const found=[...cells.matchAll(/<td data-col="(\d+)"[^>]*>[\s\S]*?<\/td>/g)],byIndex=new Map(found.map(m=>[Number(m[1]),m[0]]));
+  return found.length===fields.length?start+order.map(i=>byIndex.get(i)).join('')+end:whole;
+ });
+ return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''}>${fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='policy',tab='filter',explorer=true,timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
+let preferenceTimer;
+function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
 function notice(message){
  const box=$('#toast');
@@ -71,6 +82,8 @@ function gate(setup){
 async function start(){
  const me=await api('me');user=me.user;
  if(!user)return gate(me.setup);
+ user.preferences=user.preferences||{};
+ if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='policy';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
  try{await reload()}catch(e){render();notice(e.message)}
 }
@@ -115,7 +128,7 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="10">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td>${n+1}</td><td><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td class="rule-comment">${esc(r.comment||'—')}</td><td>${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td>${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td>${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td>${esc(r.ct||'Any')}</td><td><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td>${r.log?'✓':'—'}</td><td>${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="10">${h.toUpperCase()} · ${rules.length}</td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="4">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="5">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="6">${esc(r.ct||'Any')}</td><td data-col="7"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="8">${r.log?'✓':'—'}</td><td data-col="9">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -457,7 +470,8 @@ async function loadPage(id){
 async function action(op,arg){
  const i=arg===undefined?undefined:Number(arg);
  if(op==='theme'){
-  localStorage.runfwTheme=document.documentElement.classList.toggle('dark')?'dark':'light';
+  user.preferences={...(user.preferences||{}),theme:document.documentElement.classList.toggle('dark')?'dark':'light'};
+  localStorage.runfwTheme=user.preferences.theme;savePreferences();
   $('[data-op=theme]').outerHTML=theme();return
  }
  if(op==='close'){dlg.close();return}
@@ -536,6 +550,7 @@ document.addEventListener('click',e=>{
  }
 });
 let columnResize=null;
+let draggedColumn=null;
 document.addEventListener('pointerdown',e=>{
  const handle=e.target.closest('.col-resizer');
  if(!handle)return;
@@ -567,7 +582,7 @@ document.addEventListener('dblclick',e=>{
   width=Math.max(width,ctx.measureText(text).width+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+12);
  }
  width=Math.ceil(Math.min(width,700));col.style.width=`${width}px`;
- try{localStorage.setItem(table.dataset.widthKey,JSON.stringify([...table.querySelectorAll('col')].map(c=>Math.round(c.getBoundingClientRect().width))))}catch{}
+ const widths=Object.fromEntries([...table.querySelectorAll('col')].map((c,i)=>[c.dataset.column??i,Math.round(c.getBoundingClientRect().width)]));const id=table.querySelector('tbody')?.id||'';user.preferences={...(user.preferences||{}),columnWidths:{...(user.preferences?.columnWidths||{}),[id]:widths}};try{localStorage.setItem(table.dataset.widthKey,JSON.stringify(widths))}catch{}savePreferences();
 });
 document.addEventListener('pointermove',e=>{
  if(!columnResize)return;
@@ -577,12 +592,16 @@ document.addEventListener('pointermove',e=>{
 document.addEventListener('pointerup',()=>{
  if(!columnResize)return;
  const {table,handle}=columnResize;table.classList.remove('resizing');
- const widths=[...table.querySelectorAll('col')].map(col=>Math.round(col.getBoundingClientRect().width));
- try{localStorage.setItem(table.dataset.widthKey,JSON.stringify(widths))}catch{}
+ const widths=Object.fromEntries([...table.querySelectorAll('col')].map((col,i)=>[col.dataset.column??i,Math.round(col.getBoundingClientRect().width)]));const id=table.querySelector('tbody')?.id||'';user.preferences={...(user.preferences||{}),columnWidths:{...(user.preferences?.columnWidths||{}),[id]:widths}};try{localStorage.setItem(table.dataset.widthKey,JSON.stringify(widths))}catch{}savePreferences();
  columnResize=null;
 });
 document.addEventListener('pointercancel',()=>{if(columnResize){columnResize.table.classList.remove('resizing');columnResize=null}});
 document.addEventListener('dragstart',e=>{
+ const header=e.target.closest('table[data-reorderable="true"] th[draggable="true"]');
+ if(header&&!e.target.closest('.col-resizer')){
+  draggedColumn={table:header.closest('table'),index:Number(header.dataset.column)};
+  header.classList.add('column-dragging');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',`column:${draggedColumn.index}`);return;
+ }
  const row=e.target.closest('tr[draggable="true"][data-row]');
  if(!row||!edit())return;
  draggedRuleId=draft.rules[Number(row.dataset.row)]?.id||'';
@@ -592,6 +611,8 @@ document.addEventListener('dragstart',e=>{
  row.classList.add('dragging');
 });
 document.addEventListener('dragover',e=>{
+ const header=e.target.closest('table[data-reorderable="true"] th[draggable="true"]');
+ if(draggedColumn&&header&&header.closest('table')===draggedColumn.table){e.preventDefault();e.dataTransfer.dropEffect='move';draggedColumn.table.querySelectorAll('th.column-drop-target').forEach(th=>th.classList.remove('column-drop-target'));header.classList.add('column-drop-target');return}
  const row=e.target.closest('tr[draggable="true"][data-row]');
  if(!draggedRuleId||!row||row.dataset.chain!==draft.rules.find(r=>r.id===draggedRuleId)?.chain)return;
  e.preventDefault();
@@ -600,6 +621,18 @@ document.addEventListener('dragover',e=>{
  row.classList.add('drag-over');
 });
 document.addEventListener('drop',e=>{
+ const header=e.target.closest('table[data-reorderable="true"] th[draggable="true"]');
+ if(draggedColumn&&header&&header.closest('table')===draggedColumn.table){
+  e.preventDefault();const table=draggedColumn.table,from=draggedColumn.index,to=Number(header.dataset.column);
+  if(from!==to){
+   const move=(parent,selector)=>{const items=[...parent.querySelectorAll(selector)],source=items.find(el=>Number(el.dataset.column)===from),target=items.find(el=>Number(el.dataset.column)===to);if(source&&target)parent.insertBefore(source,from<to?target.nextSibling:target)};
+   move(table.querySelector('colgroup'),'col[data-column]');move(table.querySelector('thead tr'),'th[data-column]');
+   table.querySelectorAll('tbody tr[data-row]').forEach(row=>move(row,'td[data-col]'));
+   const order=[...table.querySelectorAll('colgroup col')].map(col=>Number(col.dataset.column));
+   user.preferences={...(user.preferences||{}),columnOrder:order};try{localStorage.setItem('runfwPolicyColumnOrder',JSON.stringify(order))}catch{}savePreferences();
+  }
+  table.querySelectorAll('th.column-drop-target,th.column-dragging').forEach(th=>th.classList.remove('column-drop-target','column-dragging'));draggedColumn=null;return;
+ }
  const row=e.target.closest('tr[draggable="true"][data-row]');
  if(!draggedRuleId||!row||row.dataset.chain!==draft.rules.find(r=>r.id===draggedRuleId)?.chain)return;
  e.preventDefault();
@@ -613,6 +646,7 @@ document.addEventListener('drop',e=>{
  changed();
 });
 document.addEventListener('dragend',()=>{
+ document.querySelectorAll('th.column-dragging,th.column-drop-target').forEach(el=>el.classList.remove('column-dragging','column-drop-target'));draggedColumn=null;
  draggedRuleId='';
  document.querySelectorAll('tr.dragging,tr.drag-over').forEach(el=>el.classList.remove('dragging','drag-over'));
 });

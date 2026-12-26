@@ -177,7 +177,8 @@ async fn request(
     let mut a = app.auth.lock().await;
     if op == "me" {
         let user = a.session(sid).ok();
-        return Ok(Json(json!({"setup":a.setup,"user":user.map(|u|json!({"name":u.name,"role":u.role,"csrf":u.csrf}))})).into_response());
+        let profile = user.as_ref().map(|u| a.preferences(&u.name)).transpose()?.unwrap_or_else(|| json!({}));
+        return Ok(Json(json!({"setup":a.setup,"user":user.map(|u|json!({"name":u.name,"role":u.role,"csrf":u.csrf,"preferences":profile}))})).into_response());
     }
     if matches!(op, "setup" | "login") {
         ensure(
@@ -235,6 +236,11 @@ async fn request(
         header_value(&h, "x-csrf-token") == user.csrf && user.allows(op),
         "Permiso denegado",
     )?;
+    if op == "preferences" {
+        let prefs = &v["preferences"];
+        a.save_preferences(&user.name, prefs)?;
+        return Ok(Json(json!({})).into_response());
+    }
     if op == "logout" {
         a.logout(sid);
         return Ok((
