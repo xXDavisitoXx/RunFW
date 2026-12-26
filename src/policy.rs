@@ -316,10 +316,17 @@ impl Policy {
             let mut family = None;
             let hook = r.chain.as_str();
             if !r.ct.is_empty() {
-                let states = match r.ct.as_str() {
-                    "established,related" => json!({"set":["established","related"]}),
-                    "new" | "invalid" | "established" | "related" | "untracked" => json!(r.ct),
-                    _ => return Err("Estado de conexión inválido".into()),
+                let selected: Vec<_> = r.ct.split(',').collect();
+                ensure(
+                    !selected.is_empty()
+                        && selected.iter().all(|state| matches!(*state, "new" | "invalid" | "established" | "related" | "untracked"))
+                        && selected.iter().enumerate().all(|(i, state)| !selected[..i].contains(state)),
+                    "Estado de conexión inválido",
+                )?;
+                let states = if selected.len() == 1 {
+                    json!(selected[0])
+                } else {
+                    json!({"set":selected})
                 };
                 expr.push(matches(json!({"ct":{"key":"state"}}), states));
             }

@@ -181,7 +181,7 @@ function operandField(name,label,operand,editable){
   <label for="rule-${name}">${label}</label>
   <div class="operand-control">
    <input id="rule-${name}" name="${name}" value="${esc(operandText(operand))}" data-reference="${esc(reference)}"
-    placeholder="Any" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
+   placeholder="Any o None" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
    <button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
     aria-label="Elegir ${label.toLowerCase()} en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>
   </div>
@@ -231,9 +231,9 @@ function editRule(i){
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Servicio',item.service,editable)}
-   ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any"')}
-   ${input('output','Interfaz de salida',item.output,'text','placeholder="Any"')}
-   ${select('ct','Estado de conexión',[['','Any'],'new','established,related','established','related','invalid','untracked'],item.ct)}
+   ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any o None"')}
+   ${input('output','Interfaz de salida',item.output,'text','placeholder="Any o None"')}
+   <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden><label class="ct-option"><input type="checkbox" name="ctAny" ${!item.ct?'checked':''}><span>Any</span></label><label class="ct-option"><input type="checkbox" name="ctNone"><span>None</span></label>${['new','established,related','established','related','invalid','untracked'].map(ct=>`<label class="ct-option"><input type="checkbox" name="ct" value="${ct}" ${item.ct?.split(',').includes(ct)?'checked':''}><span>${ct}</span></label>`).join('')}</div></div></label>
    <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
    <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
    ${['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join('')}</div>
@@ -244,6 +244,13 @@ function editRule(i){
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
  const {chain,action:act,target}=form.elements;
+ const ctAny=form.elements.ctAny,ctNone=form.elements.ctNone,ctOptions=[...form.querySelectorAll('[name="ct"]')],ctToggle=form.querySelector('.ct-toggle'),ctMenu=form.querySelector('.ct-menu');
+ function updateCt(event){const changed=event?.target;if(changed===ctAny&&ctAny.checked){ctNone.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed===ctNone&&ctNone.checked){ctAny.checked=false;ctOptions.forEach(option=>option.checked=false);}else if(changed&&ctOptions.includes(changed)&&changed.checked){ctAny.checked=false;ctNone.checked=false;}else if(!ctAny.checked&&!ctNone.checked&&!ctOptions.some(option=>option.checked)){ctNone.checked=true;}ctToggle.textContent=ctAny.checked?'Any':ctNone.checked?'None':ctOptions.filter(o=>o.checked).map(o=>o.value).join(', ')||'None';ctMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));}
+ ctToggle.onclick=()=>{ctMenu.hidden=!ctMenu.hidden;ctToggle.setAttribute('aria-expanded',String(!ctMenu.hidden));};
+ ctMenu.onclick=e=>e.stopPropagation();
+ const closeCtMenu=e=>{if(!form.contains(e.target)){ctMenu.hidden=true;ctToggle.setAttribute('aria-expanded','false');document.removeEventListener('click',closeCtMenu);}};
+ document.addEventListener('click',closeCtMenu);
+ [ctAny,ctNone,...ctOptions].forEach(option=>option.onchange=updateCt);updateCt();
  function updateAction(){
   const allowed=chain.value==='prerouting'?['dnat']:chain.value==='postrouting'?['snat','masquerade']:['accept','drop','reject'];
   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
@@ -297,6 +304,8 @@ function editRule(i){
   const snapshot=JSON.stringify(draft);
   try{
    const data=Object.fromEntries(new FormData(form));
+   data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
+   delete data.ctAny;delete data.ctNone;
    for(const key of ['src','dst','service'])data[key]=readOperand(form.elements[key]);
    data.target=target.closest('[data-nat-target]').hidden?'':data.target;
    data.enabled=!!data.enabled;data.log=!!data.log;
