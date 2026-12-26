@@ -103,7 +103,7 @@ function render(){
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
- return `<section class="panel"><div class="row bar"><h3>Object Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?'':o.kind.toUpperCase()+' ')}${esc(o.value)}</small></span></button>`).join('')||empty('Sin objetos','Crea una red o un servicio con +','objects')}</div></section>`;
+ return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?'':o.kind.toUpperCase()+' ')}${esc(o.value)}</small></span></button>`).join('')||empty('Sin objetos','Crea una red o un servicio con +','objects')}</div></section>`;
 }
 function policy(){
  const hooks=tab==='filter'?['input','forward','output']:['prerouting','postrouting'];
@@ -115,7 +115,7 @@ function policy(){
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
- <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Object Explorer')}</div></div>
+ <div class="row bar">${button('rule','Nueva regla','plus','primary',!edit())}<div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -125,7 +125,7 @@ function policy(){
 }
 function objects(){
  const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(o.kind)}</td><td>${esc(o.value)}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
- $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Object Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define una red, un equipo o un servicio para reutilizarlo en la política.','objects')}</div>`;
+ $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define una red, un equipo o un servicio para reutilizarlo en la política.','objects')}</div>`;
 }
 
 function modal(title,body,save,submit,extraAction=''){
@@ -183,11 +183,11 @@ function operandField(name,label,operand,editable){
    <input id="rule-${name}" name="${name}" value="${esc(operandText(operand))}" data-reference="${esc(reference)}"
    placeholder="Any o None" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
    ${service?'':`<button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
-    aria-label="Elegir ${label.toLowerCase()} en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>`}
+    aria-label="Elegir ${label.toLowerCase()} en Explorer" title="Elegir en Explorer">${icon('plus')}</button>`}
   </div>
   <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
   <div class="object-picker panel" id="picker-${name}" hidden>
-   <div class="picker-heading"><strong>Object Explorer</strong><input type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
+   <div class="picker-heading"><strong>Explorer</strong><input type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
    <div class="picker-results"></div>
    <p class="muted picker-empty" role="status" hidden></p>
   </div>
@@ -195,7 +195,7 @@ function operandField(name,label,operand,editable){
  if(service)return `<div class="service-field" data-operand="service">
   <div class="service-port">${field}</div>
   <div class="service-protocols"><label>Protocolos</label><div class="protocol-select"><button type="button" class="protocol-toggle" aria-expanded="false">TCP</button><div class="protocol-menu" hidden>${['tcp','udp'].map(proto=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}" ${proto==='tcp'?'checked':''}><span>${proto.toUpperCase()}</span></label>`).join('')}</div></div></div>
-  <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="Elegir Puerto en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>
+  <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="Elegir Puerto en Explorer" title="Elegir en Explorer">${icon('plus')}</button>
  </div>`;
  return field;
 }
