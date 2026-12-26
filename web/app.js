@@ -45,7 +45,8 @@ const table=(fields,rows,id='')=>{
  const key=`runfwTableWidths:${id||fields.join('|')}`;
  let widths=user?.preferences?.columnWidths?.[id]||{};
  if(!Object.keys(widths).length)try{widths=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
- const defaults=id==='rules'?[54,190,230,110,110,155,145,90,58,150]:fields.map(()=>130);
+ if(id==='rules'&&widths[10]===undefined&&Object.keys(widths).length){widths=Object.fromEntries(Object.entries(widths).map(([i,w])=>[String(Number(i)>=3?Number(i)+1:Number(i)),w]))}
+ const defaults=id==='rules'?[42,170,190,72,100,100,130,120,75,48,124]:fields.map(()=>130);
  let order=fields.map((_,i)=>i);
  if(id==='rules'){const saved=user?.preferences?.columnOrder||(()=>{try{return JSON.parse(localStorage.getItem('runfwPolicyColumnOrder')||'null')}catch{return null}})();if(Array.isArray(saved)&&saved.length===fields.length&&new Set(saved).size===fields.length&&saved.every(i=>Number.isInteger(i)&&i>=0&&i<fields.length))order=saved}
  const reorder=id==='rules';
@@ -136,13 +137,13 @@ function policy(){
  const list=draft.rules.map((r,i)=>({...r,i}));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
-  return rules.length?`<tr class="group"><td colspan="10"><span class="chain-name">${h.toUpperCase()} · ${rules.length}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="4">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="5">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="6">${esc(r.ct||'Any')}</td><td data-col="7"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="8">${r.log?'✓':'—'}</td><td data-col="9">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
+  return rules.length?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${rules.length}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  <div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>
  <div class="row bar"><div class="actions">${button('rule','Nueva regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
- ${table(['Nº','Nombre','Comentario','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
+ ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
@@ -247,7 +248,7 @@ function editRule(i){
   ruleEditor.querySelector(edit()?'[name=name]':'[data-op=closeRule]').focus();
   return;
  }
- const item=draft.rules[i]||{id:newId(),enabled:true,chain:tab==='nat'?'prerouting':'input'};
+ const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:tab==='nat'?'prerouting':'input'};
  const editable=edit()&&!managedWebRule(item);
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
@@ -269,7 +270,7 @@ function editRule(i){
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
    <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
    <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
-   ${['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join('')}</div>
+   ${['enabled','log','counter'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${['Habilitada','Registrar en el journal','Aciertos'][j]}</label>`).join('')}</div>
    <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
   </div>
   ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span></div><div class="rule-fixes"><span>Rellenar rápidamente:</span><div class="problem-fixes">${['src','dst'].map(field=>`<span class="problem-fix-group"><span>${field==='src'?'Origen':'Destino'}</span><button type="button" class="problem-fix problem-fix-any" data-fix-field="${field}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${field}" data-fix-value="None">Usar None</button></span>`).join('')}</div></div><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
@@ -378,7 +379,7 @@ function editRule(i){
    data.service=Array.isArray(service)?service[0]:service;
    const extraServices=Array.isArray(service)?service.slice(1):[];
    data.target=target.closest('[data-nat-target]').hidden?'':data.target;
-   data.enabled=!!data.enabled;data.log=!!data.log;
+   data.enabled=!!data.enabled;data.log=!!data.log;data.counter=!!data.counter;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];
    const copy=structuredClone(draft),record={...data,id:item.id};

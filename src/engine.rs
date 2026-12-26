@@ -421,7 +421,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         return Ok(json!(rows.collect::<rusqlite::Result<Vec<_>>>()?));
     }
     if c.op == "state" {
-        let sync = if live {
+        let (sync, counters) = if live {
             match current().await {
                 Ok(actual)
                     if &actual
@@ -430,17 +430,28 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                             .map(|p| &p.snapshot)
                             .unwrap_or(&s.snapshot) =>
                 {
-                    "ok"
+                    let live_table = if actual.is_some() {
+                        nft(&["-j", "list", "table", "inet", "runfw"], vec![]).await.ok()
+                    } else { None };
+                    let counters = live_table.as_ref().map(|table| {
+                        table["nftables"].as_array().into_iter().flatten().filter_map(|row| {
+                            let rule = &row["rule"];
+                            let comment = rule["comment"].as_str()?;
+                            let counter = rule["expr"].as_array()?.iter().find_map(|expr| expr.get("counter"))?;
+                            Some((comment.to_owned(), json!(counter["packets"].as_u64().unwrap_or(0))))
+                        }).collect::<serde_json::Map<String, Value>>()
+                    }).unwrap_or_default();
+                    ("ok", counters)
                 }
-                Ok(_) => "drift",
-                Err(_) => "error",
+                Ok(_) => ("drift", serde_json::Map::new()),
+                Err(_) => ("error", serde_json::Map::new()),
             }
         } else {
-            "editor"
+            ("editor", serde_json::Map::new())
         };
         return Ok(
             json!({"version":s.version,"active":s.active,"staged":s.staged,"previous":s.previous,
-            "can_revert":s.can_revert,"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"now":now()}),
+            "can_revert":s.can_revert,"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"counters":counters,"now":now()}),
         );
     }
     if c.op == "preview" {

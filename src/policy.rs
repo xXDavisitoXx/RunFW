@@ -47,6 +47,8 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     negate: Vec<String>,
     log: bool,
+    #[serde(default = "default_counter")]
+    counter: bool,
     enabled: bool,
     comment: String,
 }
@@ -61,6 +63,8 @@ enum Operand {
 fn valid_id(id: &str) -> bool {
     (1..=36).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
+
+fn default_counter() -> bool { true }
 
 fn valid_text(name: &str, comment: &str) -> bool {
     !name.trim().is_empty()
@@ -399,7 +403,7 @@ impl Policy {
                 };
                 expr.push(json!({"match":{"op":op,"left":{"payload":{"protocol":proto,"field":field}},"right":value}}));
             }
-            expr.push(json!({"counter":null}));
+            if r.counter { expr.push(json!({"counter":null})); }
             if r.log {
                 // Limit only the logging side effect. Never let a burst bypass a drop.
                 let mut logging = expr[..expr.len() - 1].to_vec();
@@ -456,6 +460,7 @@ impl Rule {
             negate: vec![],
             enabled: true,
             log: false,
+            counter: true,
             comment: String::new(),
         }
     }
