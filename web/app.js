@@ -11,12 +11,19 @@ const paths={monitor:'M3 4h18v13H3zM12 17v4M8 21h8M6 11h3l2-4 3 6 2-2h2',
  moon:'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z',sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
  exit:'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',network:'M8 3h8v6H8zM3 16h7v5H3zM14 16h7v5h-7zM12 9v4H6v3m6-3h6v3',
  service:'M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1',panel:'M3 4h18v16H3zM14 4v16',
+ router:'M3 10h18v10H3zM7 10V5m10 5V5M5 15h.01M9 15h.01M13 15h.01M17 15h.01M6 5h2m8 0h2',
+ printer:'M6 8V3h12v5M6 17H4V9h16v8h-2M6 14h12v7H6zM17 11h.01',
+ mobile:'M7 2h10v20H7zM10 5h4M11 19h2',laptop:'M4 4h16v12H4zM2 19h20l-2-3H4z',
+ wifi:'M2 9a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0m-11 3a5 5 0 0 1 8 0m-4 3h.01',
+ camera:'M3 7h4l2-3h6l2 3h4v13H3zM12 10a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
+ database:'M12 3c5 0 8 1.3 8 3s-3 3-8 3-8-1.3-8-3 3-3 8-3ZM4 6v12c0 1.7 3 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3 3 8 3s8-1.3 8-3',
+ cloud:'M7 18h10a4 4 0 0 0 .4-8A6 6 0 0 0 6 8a5 5 0 0 0 1 10',
  up:'m5 15 7-7 7 7',down:'m5 9 7 7 7-7',trash:'M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7',
  save:'M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-8h8v8',refresh:'M20 10a8 8 0 1 0-1 7m1-14v7h-7'
 };
 const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
-const objectIcons=[['','Automático'],['monitor','Equipo'],['network','Red'],['service','Servidor'],['objects','Grupo'],['shield','Escudo']];
-const objectColors=[['','Predeterminado'],['blue','Azul'],['green','Verde'],['amber','Naranja'],['red','Rojo'],['purple','Morado']];
+const objectIcons=[['','Automático'],['monitor','Equipo / PC'],['laptop','Portátil'],['mobile','Móvil / tablet'],['printer','Impresora'],['router','Router / switch'],['wifi','Punto de acceso Wi-Fi'],['camera','Cámara'],['network','Red'],['service','Servidor'],['database','Base de datos'],['cloud','Cloud'],['objects','Grupo'],['shield','Seguridad']];
+const objectColors=[['','Predeterminado'],['blue','Azul'],['cyan','Cian'],['teal','Turquesa'],['green','Verde'],['lime','Lima'],['amber','Ámbar'],['orange','Naranja'],['red','Rojo'],['pink','Rosa'],['purple','Morado'],['indigo','Índigo'],['slate','Gris']];
 function objectIcon(o){
  const shape=objectIcons.some(([key])=>key&&key===o.icon)?o.icon:o.kind==='address'?'network':'service';
  const color=objectColors.some(([key])=>key&&key===o.color)?' object-color-'+o.color:'';
