@@ -127,7 +127,7 @@ function render(){
  ${waiting?`<div class="banner row"><strong>Política temporal hasta ${date(waiting.until)}. Confirma desde una conexión HTTPS nueva.</strong><div>${button('cancel','Revertir ahora','','',!canApply())}${button('confirm','Confirmar','','primary',!canApply())}</div></div>`:''}
  ${!state?'<div class="banner">No se pudo consultar el motor. Comprueba el servicio y el socket de RunFW.</div>':''}
  <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
- ${['policy','objects'].includes(page)?`<div class="actions">${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||!!state?.staged||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
+ ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy','Defecto','refresh','',!edit()||!state?.default_policy):''}${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
  else if(page==='objects')objects();
@@ -485,7 +485,7 @@ async function loadPage(id){
  $('#view').innerHTML=`<div class="split">
  <section class="panel pad stack"><h2>Acceso HTTPS</h2>${data.trial?`<div class="banner">Confirma antes de ${date(data.trial)} ${button('confirm_listen','Confirmar','','primary')}</div>`:''}
  <form id="listenForm" class="stack">${input('ip','Dirección IPv4 o IPv6 (* para todas las interfaces)',l.ip)}${input('port','Puerto',l.port,'number','min="1024" max="65535" required')}
- <small>Se restaurará la dirección anterior si no confirmas en Ajustes desde la nueva URL antes de 120 segundos.</small><button>Cambiar escucha</button></form></section>
+ <small>Se restaurará la dirección anterior si no confirmas en Ajustes desde la nueva URL antes de 30 segundos.</small><button>Cambiar escucha</button></form></section>
  <section class="panel pad stack"><h2>Certificado TLS</h2><p class="muted">Huella SHA-256</p><code>${esc(data.fingerprint)}</code>
  <p>Selecciona la cadena PEM, empezando por el certificado de servidor, y su clave privada sin cifrar.</p>
  <form id="certForm" class="stack">${input('cert','Certificado PEM','','file')}${input('key','Clave privada PEM','','file')}<button>Importar y recargar</button></form></section></div>
@@ -519,6 +519,12 @@ async function action(op,arg){
   try{localStorage.removeItem('runfwPolicyColumnOrder');for(const key of Object.keys(localStorage))if(key.startsWith('runfwTableWidths:'))localStorage.removeItem(key);localStorage.removeItem('runfwTheme')}catch{}
   document.documentElement.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
   savePreferences();policy();return
+ }
+ if(op==='defaultPolicy'){
+  if(!edit()||!state.default_policy)return;
+  if(!confirm('¿Restablecer la plantilla por defecto en la vista de Políticas? Se perderán los cambios locales sin guardar. La política guardada y la aplicada seguirán igual.'))return;
+  draft=structuredClone(state.default_policy);selected='';ruleEditor=null;changed();
+  notice('Plantilla por defecto cargada en la vista. Pulsa «Guardar política» para conservarla.');return
  }
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
@@ -574,7 +580,7 @@ async function action(op,arg){
  }
  if(op==='apply'||op==='revert'){
   const p=op==='apply'?state.staged:state.previous;
-  modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet runfw.`:'Se retirará la tabla inet runfw.'} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 120 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
+  modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet runfw.`:'Se retirará la tabla inet runfw.'}${op==='revert'&&state.staged?' La revisión guardada pendiente se descartará al confirmar.':''} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 30 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
  }
  if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
  await api(op,{version:state.version,policy:op==='update'?draft:undefined});

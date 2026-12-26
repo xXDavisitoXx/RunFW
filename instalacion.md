@@ -55,4 +55,4 @@ La consola conserva la cuenta y el certificado en `.runfw`. El motor guarda la p
   sudo nft -j list tables
   ```
 
-Conectar la consola permite consultar el estado del firewall. Para instalar una política nueva, revisa los cambios y usa **Update** y luego **Apply**. Durante la prueba de 120 segundos, abre una conexión HTTPS nueva y confirma desde ella.
+Conectar la consola permite consultar el estado del firewall. Para instalar una política nueva, revisa los cambios y usa **Update** y luego **Apply**. Durante la prueba de 30 segundos, abre una conexión HTTPS nueva y confirma desde ella.

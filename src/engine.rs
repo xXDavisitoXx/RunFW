@@ -52,7 +52,11 @@ struct State {
     staged: Option<Policy>,
     active: Option<Policy>,
     previous: Option<Policy>,
+    #[serde(default)]
+    older: Option<Policy>,
     can_revert: bool,
+    #[serde(default)]
+    history_version: u8,
     snapshot: Option<Value>,
     pending: Option<Pending>,
     #[serde(default)]
@@ -86,10 +90,25 @@ fn load(db: &Connection) -> Result<State> {
     let s: Option<String> = db
         .query_row("SELECT body FROM policy WHERE id=1", [], |row| row.get(0))
         .optional()?;
-    Ok(match s {
+    let mut state: State = match s {
         Some(s) => serde_json::from_str(&s)?,
         None => State::default(),
-    })
+    };
+    // Older databases kept only one revision and used an absent table as the
+    // first rollback target. Give them the original template instead.
+    if state.history_version == 0 {
+        if let Some(listen) = &state.listen {
+            let template = Policy::initial(listen.address(), listen.port);
+            if state.active.is_some() && state.previous.is_none() {
+                state.previous = Some(template);
+                state.can_revert = true;
+            } else if state.active.is_some() && state.previous.as_ref() != Some(&template) {
+                state.older = Some(template);
+            }
+        }
+        state.history_version = 1;
+    }
+    Ok(state)
 }
 
 fn save(db: &mut Connection, s: &mut State, actor: &str, event: &str) -> Result<()> {
@@ -280,7 +299,7 @@ async fn start_trial(
     s.pending = Some(Pending {
         next: next.clone(),
         tag: tag.clone(),
-        until: now() + 120,
+        until: now() + 30,
         peer: c.peer.clone(),
         snapshot: s.snapshot.clone(),
         reverting: c.op == "revert",
@@ -311,6 +330,22 @@ fn sync_web_rule(s: &State, mut policy: Policy) -> Policy {
         policy.set_web_access(listen.address(), listen.port);
     }
     policy
+}
+
+fn confirm_policy(s: &mut State, trial: Pending) {
+    if trial.reverting {
+        s.previous = s.older.take();
+        s.can_revert = s.previous.is_some();
+    } else {
+        s.older = s.previous.take();
+        s.previous = s.active.take().or_else(|| {
+            s.listen.as_ref().map(|l| Policy::initial(l.address(), l.port))
+        });
+        s.can_revert = s.previous.is_some();
+    }
+    s.active = trial.next;
+    s.snapshot = trial.snapshot;
+    s.staged = None;
 }
 
 async fn listen_command(
@@ -355,7 +390,7 @@ async fn listen_command(
     }
     s.active = trial.next;
     s.snapshot = trial.snapshot;
-    for policy in [&mut s.staged, &mut s.previous].into_iter().flatten() {
+    for policy in [&mut s.staged, &mut s.previous, &mut s.older].into_iter().flatten() {
         if policy.has_web_rule() {
             policy.set_web_access(target.address(), target.port);
         }
@@ -451,7 +486,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         };
         return Ok(
             json!({"version":s.version,"active":s.active,"staged":s.staged,"previous":s.previous,
-            "can_revert":s.can_revert,"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"counters":counters,"now":now()}),
+            "can_revert":s.can_revert,"default_policy":s.listen.as_ref().map(|l|Policy::initial(l.address(),l.port)),"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"counters":counters,"now":now()}),
         );
     }
     if c.op == "preview" {
@@ -487,11 +522,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                 && now() < trial.until,
             "Estado cambiado o plazo vencido",
         )?;
-        s.previous = s.active.take();
-        s.can_revert = true;
-        s.active = trial.next;
-        s.snapshot = trial.snapshot;
-        s.staged = None;
+        confirm_policy(&mut s, trial);
     } else {
         match c.op.as_str() {
             "update" => {
@@ -507,10 +538,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                 ensure(live, "Solo edición. El motor de sistema no está conectado")?;
                 let reverting = c.op == "revert";
                 let next = if reverting {
-                    ensure(
-                        s.can_revert && s.staged.is_none(),
-                        "Descarta los cambios antes de revertir",
-                    )?;
+                    ensure(s.can_revert, "No hay una política anterior para revertir")?;
                     s.previous.clone()
                 } else {
                     Some(s.staged.clone().ok_or("Primero pulsa Update")?)
@@ -603,7 +631,7 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
                 if transition {
                     match load(&db)?.pending {
                         None=>deadline=None,
-                        Some(_) if deadline.is_none()=>deadline=Some(started+Duration::from_secs(120)),
+                        Some(_) if deadline.is_none()=>deadline=Some(started+Duration::from_secs(30)),
                         _=>{}
                     }
                 }
@@ -645,6 +673,46 @@ mod tests {
         assert!(dispatch(&mut db, cmd("apply", 1), false).await.is_err());
         dispatch(&mut db, cmd("discard", 1), false).await.unwrap();
         assert!(load(&db).unwrap().staged.is_none());
+    }
+
+    #[test]
+    fn revert_walks_back_to_template_without_toggling() {
+        let listen = Listen { ip: "*".into(), port: 8443 };
+        let template = Policy::initial(None, 8443);
+        let first = sample();
+        let mut second = first.clone();
+        second.objects.clear();
+        second.rules.clear();
+        let mut state = State { listen: Some(listen), ..Default::default() };
+        let trial = |next, reverting| Pending {
+            next: Some(next), tag: String::new(), until: 0, peer: String::new(),
+            snapshot: None, reverting, listen: None,
+        };
+
+        confirm_policy(&mut state, trial(first.clone(), false));
+        assert_eq!(state.previous, Some(template.clone()));
+        confirm_policy(&mut state, trial(second, false));
+        assert_eq!(state.previous, Some(first.clone()));
+        assert_eq!(state.older, Some(template.clone()));
+        confirm_policy(&mut state, trial(first, true));
+        assert_eq!(state.previous, Some(template.clone()));
+        confirm_policy(&mut state, trial(template.clone(), true));
+        assert_eq!(state.active, Some(template));
+        assert!(!state.can_revert);
+    }
+
+    #[test]
+    fn old_first_revision_migrates_to_template() {
+        let db = open(Path::new(":memory:")).unwrap();
+        let old = State {
+            active: Some(sample()), can_revert: true,
+            listen: Some(Listen { ip: "*".into(), port: 8443 }),
+            ..Default::default()
+        };
+        db.execute("INSERT INTO policy(id,body) VALUES(1,?)", [serde_json::to_string(&old).unwrap()]).unwrap();
+        let loaded = load(&db).unwrap();
+        assert_eq!(loaded.previous, Some(Policy::initial(None, 8443)));
+        assert_eq!(loaded.history_version, 1);
     }
 
     #[test]
@@ -757,6 +825,9 @@ mod tests {
         nft(&["add", "table", "inet", "other"], vec![])
             .await
             .unwrap();
+        let mut setup = cmd("initial_policy", 0);
+        setup.listen = listen(8443);
+        dispatch(&mut db, setup, true).await.unwrap();
         invoke!("update");
         invoke!("apply");
         assert_eq!(invoke!("state")["sync"], "ok");
@@ -780,12 +851,12 @@ mod tests {
         save(&mut db, &mut state, "test", "timeout").unwrap();
         recover(&mut db, false, false).await.unwrap();
         assert_eq!(invoke!("state")["sync"], "ok");
-        invoke!("discard");
+        invoke!("update");
         invoke!("revert");
         invoke!("confirm");
-        assert!(current().await.unwrap().is_none());
-        invoke!("revert");
-        invoke!("confirm");
+        assert_eq!(load(&db).unwrap().active, Some(Policy::initial(None, 8443)));
+        assert!(load(&db).unwrap().staged.is_none());
+        assert!(!load(&db).unwrap().can_revert);
         nft(&["delete", "table", "inet", "runfw"], vec![])
             .await
             .unwrap();

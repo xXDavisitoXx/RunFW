@@ -37,7 +37,7 @@ Si tienes una CA interna, la opción preferente es preparar antes de arrancar un
 
 Si no hay archivo, el proceso genera un par único y un certificado autofirmado válido durante 365 días para localhost, 127.0.0.1 y ::1. Para agregar nombres o direcciones al generarlo, configura por ejemplo `RUNFW_SAN=fw.lab.example,192.0.2.10` antes del primer arranque. Un certificado autofirmado requiere comprobar su identidad por un canal de confianza. La consola permite sustituirlo en caliente desde **Ajustes**. Se validan formato, vigencia de la hoja, existencia de SAN, uso de servidor y coincidencia con la clave. Verifica por separado la cadena de confianza y la cobertura del nombre que utilizas.
 
-En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IPv6. Prepara la red de gestión y limita el acceso antes de arrancar. La escucha sigue activa después del alta. Configura la dirección de gestión en Ajustes. Se puede seleccionar una IP local o todas con `*` y un puerto de 1024 a 65535. Una IP concreta puede pertenecer a una interfaz de gestión. La selección por nombre de dispositivo queda pendiente. Tras cambiar la escucha hay 120 segundos para abrir la nueva URL, iniciar sesión si es necesario y confirmar desde Ajustes. Si la política activa contiene **RunFW Web Acces Rule**, el motor prueba el puerto nuevo en esa regla. Al confirmar, también actualiza las revisiones guardadas que la incluyen. Si la prueba vence o se reinicia la consola, se recuperan la escucha y la regla confirmadas.
+En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IPv6. Prepara la red de gestión y limita el acceso antes de arrancar. La escucha sigue activa después del alta. Configura la dirección de gestión en Ajustes. Se puede seleccionar una IP local o todas con `*` y un puerto de 1024 a 65535. Una IP concreta puede pertenecer a una interfaz de gestión. La selección por nombre de dispositivo queda pendiente. Tras cambiar la escucha hay 30 segundos para abrir la nueva URL, iniciar sesión si es necesario y confirmar desde Ajustes. Si la política activa contiene **RunFW Web Acces Rule**, el motor prueba el puerto nuevo en esa regla. Al confirmar, también actualiza las revisiones guardadas que la incluyen. Si la prueba vence o se reinicia la consola, se recuperan la escucha y la regla confirmadas.
 
 ## Política y recuperación
 
@@ -46,9 +46,10 @@ En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IP
 | Edición | Borrador local de la pestaña. Se pierde al cerrarla. |
 | Update | Valida y guarda una revisión pendiente compartida en SQLite. El motor conectado ejecuta también la comprobación de nft. |
 | Descartar | Descarta solo los cambios locales sin guardar y recupera la última revisión guardada. No modifica la revisión compartida ni nftables. |
-| Apply | Instala la revisión pendiente como prueba durante 120 segundos. |
-| Revert | Prueba la revisión anterior confirmada. La primera reversión puede retirar la tabla si antes no existía. |
-| Confirmar | Requiere una conexión HTTPS abierta después de la instalación. Conserva una única versión anterior. |
+| Apply | Instala la revisión pendiente como prueba durante 30 segundos. |
+| Revert | Prueba la revisión anterior confirmada. Las dos revisiones anteriores se conservan; al confirmar una reversión se avanza hacia la más antigua. Tras la primera aplicación, la revisión anterior es la plantilla inicial. |
+| Defecto | Carga la plantilla inicial en el borrador local con un aviso. No guarda ni aplica la política hasta pulsar los botones correspondientes. |
+| Confirmar | Requiere una conexión HTTPS abierta después de la instalación. |
 | Revertir ahora | Cancela la prueba y recupera la última política confirmada. |
 
 Al crear el primer administrador, RunFW prepara una política inicial si la base de políticas está vacía. En input, las reglas de conexiones establecidas, loopback, descubrimiento IPv6 y HTTPS van antes de **Input Default Rule**, que descarta al final el resto del tráfico. Forward permite las conexiones establecidas y descarta el resto por defecto. **Output Default Rule** permite todo el tráfico saliente. Añade antes de **Apply** las excepciones que necesite el equipo, por ejemplo SSH o DHCP. La activación usa la confirmación habitual de **Apply**.
