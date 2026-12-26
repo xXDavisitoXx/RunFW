@@ -35,6 +35,9 @@ const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
 const input=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const select=(key,label,values,current)=>`<label>${label}<select name="${key}">${values.map(v=>{const [key,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${current===key?'selected':''}>${esc(label)}</option>`}).join('')}</select></label>`;
 const chainInfo={input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',prerouting:'Antes de decidir el destino del tráfico',postrouting:'Después de decidir el destino del tráfico'};
+const portProtocols=[['tcp','TCP'],['udp','UDP'],['sctp','SCTP · señalización telefónica'],['dccp','DCCP · multimedia']];
+const networkProtocols=[['icmp','ICMP · ping, traceroute y errores'],['igmp','IGMP · multicast'],['esp','ESP · IPsec'],['ah','AH · IPsec'],['gre','GRE · túneles'],['ipip','IPIP · túneles']];
+const protocolLabels=Object.fromEntries([...portProtocols,...networkProtocols].map(([key,label])=>[key,label.split(' · ')[0]]));
 const empty=(title,text,k='policy')=>`<div class="empty">${icon(k)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p></div>`;
 const brand=`<div class="brand">${icon('shield')}<span>RunFW</span></div>`;
 const theme=()=>mini('theme',document.documentElement.classList.contains('dark')?'sun':'moon','Cambiar tema');
@@ -108,7 +111,8 @@ const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toStr
 function operandText(operand){
  if(typeof operand==='string')return draft.objects.find(o=>o.id===operand)?.name||'';
  if(!operand)return '';
- return operand.kind==='address'||['tcp','udp'].includes(operand.kind)?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
+ if(operand.kind==='protocol')return protocolLabels[operand.value]||operand.value.toUpperCase();
+ return operand.kind==='address'||['tcp','udp','tcp-udp','sctp','dccp'].includes(operand.kind)?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
 }
 const matchText=operand=>operandText(operand)||'Any';
 const uses=o=>draft.rules.filter(r=>[r.src,r.dst,r.service].includes(o.id));
@@ -207,7 +211,7 @@ function operandField(name,label,operand,editable){
  const field=`<div class="operand-field${service?' service-port':''}" ${service?'':'data-operand="'+name+'"'}>
   <label for="rule-${name}">${service?'Puerto':label}</label>
   <div class="operand-control">
-   <input id="rule-${name}" name="${name}" value="${esc(operandText(operand))}" data-reference="${esc(reference)}"
+   <input id="rule-${name}" name="${name}" value="${esc(service&&typeof operand==='object'&&operand?.kind==='protocol'?'':operandText(operand))}" data-reference="${esc(reference)}"
    placeholder="Any o None" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
    ${service?'':`<button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
     aria-label="Elegir ${label.toLowerCase()} en Explorer" title="Elegir en Explorer">${icon('plus')}</button>`}
@@ -221,7 +225,7 @@ function operandField(name,label,operand,editable){
  </div>`;
  if(service)return `<div class="service-field" data-operand="service">
   <div class="service-port">${field}</div>
-  <div class="service-protocols"><label>Protocolos</label><div class="protocol-select"><button type="button" class="protocol-toggle" aria-expanded="false">TCP</button><div class="protocol-menu" hidden>${['tcp','udp'].map(proto=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}" ${proto==='tcp'?'checked':''}><span>${proto.toUpperCase()}</span></label>`).join('')}</div></div></div>
+  <div class="service-protocols"><label>Protocolos</label><details class="protocol-select"><summary class="protocol-toggle">TCP</summary><div class="protocol-menu"><small class="protocol-heading">Con puerto</small>${portProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${label}</span></label>`).join('')}<small class="protocol-heading">Sin puerto</small>${networkProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${label}</span></label>`).join('')}</div></details></div>
   <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="Elegir Puerto en Explorer" title="Elegir en Explorer">${icon('plus')}</button>
  </div>`;
  return field;
@@ -232,7 +236,7 @@ function readOperand(field){
  if(!value||['any','none'].includes(value.toLowerCase()))return '';
  if(field.name!=='service')return {kind:'address',value};
  if(value.toLowerCase()==='icmpv6 neighbor-discovery')return {kind:'icmpv6',value:'neighbor-discovery'};
- const service=value.match(/^(tcp|udp)\s+(.+)$/i);
+ const service=value.match(/^(tcp|udp|sctp|dccp)\s+(.+)$/i);
  if(service)return {kind:service[1].toLowerCase(),value:service[2]};
  return {kind:'multi',value};
 }
@@ -328,19 +332,37 @@ function editRule(i){
    if(!option)return;
    field.dataset.reference=option.dataset.reference;
    field.value=operandText(field.dataset.reference);
+   if(field.name==='service'){
+    const kind=draft.objects.find(object=>object.id===field.dataset.reference)?.kind;
+    group.querySelectorAll('.protocol-menu input').forEach(input=>input.checked=input.value===kind);
+    group.querySelector('.protocol-menu input')?.dispatchEvent(new Event('change'));
+   }
    closePicker(form);
    field.focus();
   };
   if(field.name==='service'){
-   const protocols=[...group.querySelectorAll('.protocol-menu input')],protocolToggle=group.querySelector('.protocol-toggle'),protocolMenu=group.querySelector('.protocol-menu');
-   const current=typeof item.service==='object'&&item.service?.kind?item.service.kind:'tcp';
-   protocols.forEach(input=>input.checked=typeof item.service==='string'?false:input.value===current);
-   const updateProtocols=()=>{protocolToggle.textContent=protocols.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'Protocolo';protocolMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));};
-   protocolToggle.onclick=()=>{protocolMenu.hidden=!protocolMenu.hidden;protocolToggle.setAttribute('aria-expanded',String(!protocolMenu.hidden));};
-   protocolMenu.onclick=e=>e.stopPropagation();
-   protocols.forEach(input=>input.onchange=updateProtocols);updateProtocols();
-   field.addEventListener('input',()=>{if(!field.dataset.reference){protocols.forEach(input=>input.checked=true);updateProtocols();}});
-   const closeProtocols=e=>{if(!group.contains(e.target)){protocolMenu.hidden=true;protocolToggle.setAttribute('aria-expanded','false');}};
+   const protocols=[...group.querySelectorAll('.protocol-menu input')],protocolSelect=group.querySelector('.protocol-select'),protocolToggle=group.querySelector('.protocol-toggle'),protocolMenu=group.querySelector('.protocol-menu');
+   const current=typeof item.service==='string'?draft.objects.find(object=>object.id===item.service)?.kind: item.service?.kind==='protocol'?item.service.value:item.service?.kind;
+   protocols.forEach(input=>input.checked=current==='tcp-udp'?['tcp','udp'].includes(input.value):input.value===(current||'tcp'));
+   const updateProtocols=()=>{
+    const selected=protocols.filter(input=>input.checked).map(input=>input.value);
+    protocolToggle.textContent=selected.map(value=>protocolLabels[value]).join(', ')||'Protocolo';
+    protocolMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));
+    const withoutPort=selected.some(value=>networkProtocols.some(([key])=>key===value));
+    if(withoutPort){field.value='';field.dataset.reference='';}
+    field.disabled=withoutPort;
+    toggle.disabled=withoutPort;
+    field.placeholder=withoutPort?'No usa puertos':'Any o None';
+   };
+   protocols.forEach(input=>input.onchange=()=>{
+    if(input.checked){
+     const pair=['tcp','udp'].includes(input.value);
+     protocols.forEach(other=>{if(other!==input&&(!pair||!['tcp','udp'].includes(other.value)))other.checked=false;});
+    }
+    updateProtocols();
+   });
+   updateProtocols();
+   const closeProtocols=e=>{if(!group.contains(e.target))protocolSelect.open=false;};
    document.addEventListener('click',closeProtocols);
   }
  }
@@ -365,30 +387,31 @@ function editRule(i){
   try{
    const data=Object.fromEntries(new FormData(form));
    data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
-   delete data.ctAny;delete data.ctNone;
+   delete data.ctAny;delete data.ctNone;delete data.protocol;
    for(const key of ['src','dst'])data[key]=readOperand(form.elements[key]);
    const serviceField=form.elements.service,serviceGroup=serviceField.closest('[data-operand]');
    const serviceProtocols=[...serviceGroup.querySelectorAll('.protocol-menu input:checked')].map(input=>input.value);
-   let service=readOperand(serviceField);
-   if(service&&typeof service==='object'&&service.kind==='multi'){
-    if(!serviceProtocols.length)throw Error('Selecciona TCP, UDP o ambos para el puerto.');
-    service=serviceProtocols.map(kind=>({kind,value:service.value}));
-   }else if(service&&typeof service==='object'&&service.kind==='tcp'&&serviceField.value.trim()&&!serviceProtocols.length){
-    throw Error('Selecciona TCP, UDP o ambos para el puerto.');
+   let service;
+   if(serviceProtocols.some(value=>networkProtocols.some(([key])=>key===value))){
+    service={kind:'protocol',value:serviceProtocols[0]};
+   }else{
+    service=readOperand(serviceField);
+    if(service&&typeof service==='object'&&['multi','tcp','udp','tcp-udp','sctp','dccp'].includes(service.kind)){
+     if(!serviceProtocols.length)throw Error('Selecciona un protocolo para el puerto.');
+     service={kind:serviceProtocols.length===2?'tcp-udp':serviceProtocols[0],value:service.value};
+    }
    }
-   data.service=Array.isArray(service)?service[0]:service;
-   const extraServices=Array.isArray(service)?service.slice(1):[];
+   data.service=service;
    data.target=target.closest('[data-nat-target]').hidden?'':data.target;
    data.enabled=!!data.enabled;data.log=!!data.log;data.counter=!!data.counter;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];
    const copy=structuredClone(draft),record={...data,id:item.id};
-   if(i===undefined){copy.rules.push(record);for(const extra of extraServices)copy.rules.push({...record,id:newId(),service:extra,name:`${record.name} (${extra.kind.toUpperCase()})`});}
+   if(i===undefined){copy.rules.push(record);}
    else{
     const index=copy.rules.findIndex(r=>r.id===item.id);
     if(index===-1)throw Error('La regla se ha eliminado del borrador.');
     copy.rules[index]=record;
-    for(const extra of extraServices)copy.rules.splice(index+1,0,{...record,id:newId(),service:extra,name:`${record.name} (${extra.kind.toUpperCase()})`});
    }
    fields.disabled=true;
    await api('preview',{policy:copy});

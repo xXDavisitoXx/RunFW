@@ -141,6 +141,21 @@ fn compile_value(kind: &str, value: &str) -> Result<(&'static str, Value)> {
         "address" => addresses(value),
         "tcp" => Ok(("tcp", ports(value)?)),
         "udp" => Ok(("udp", ports(value)?)),
+        "tcp-udp" => Ok(("tcp-udp", ports(value)?)),
+        "sctp" => Ok(("sctp", ports(value)?)),
+        "dccp" => Ok(("dccp", ports(value)?)),
+        "protocol" => {
+            let number = match value {
+                "icmp" => json!({"set":[1,58]}),
+                "igmp" => json!(2),
+                "esp" => json!(50),
+                "ah" => json!(51),
+                "gre" => json!(47),
+                "ipip" => json!(4),
+                _ => return Err("Protocolo desconocido".into()),
+            };
+            Ok(("protocol", number))
+        }
         "icmpv6" if value == "neighbor-discovery" => {
             Ok(("icmpv6", json!({"set":[133,134,135,136]})))
         }
@@ -384,7 +399,7 @@ impl Policy {
                     }
                 };
                 ensure(
-                    matches!(*proto, "tcp" | "udp" | "icmpv6") == (field == "dport"),
+                    matches!(*proto, "tcp" | "udp" | "tcp-udp" | "sctp" | "dccp" | "protocol" | "icmpv6") == (field == "dport"),
                     "Tipo de objeto incompatible",
                 )?;
                 if field != "dport" {
@@ -394,6 +409,19 @@ impl Policy {
                     )?;
                 }
                 let op = if negate { "!=" } else { "==" };
+                if *proto == "protocol" {
+                    ensure(!negate, "No se puede negar un protocolo sin puerto")?;
+                    expr.push(matches(json!({"meta":{"key":"l4proto"}}), value.clone()));
+                    continue;
+                }
+                if *proto == "tcp-udp" {
+                    expr.push(matches(
+                        json!({"meta":{"key":"l4proto"}}),
+                        json!({"set":["tcp","udp"]}),
+                    ));
+                    expr.push(json!({"match":{"op":op,"left":{"payload":{"base":"th","offset":16,"len":16}},"right":value}}));
+                    continue;
+                }
                 let field = if *proto == "icmpv6" {
                     ensure(family != Some("ip"), "Familias IP incompatibles")?;
                     family = Some("ip6");
@@ -513,7 +541,7 @@ mod tests {
                 "id":"a", "name":"Prueba", "chain":"prerouting",
                 "src":"source", "dst":"target", "service":"service",
                 "input":"", "output":"", "action":"dnat", "target":"192.0.2.50",
-                "enabled":true, "log":false, "comment":"", "negate":["dport"]
+                "enabled":true, "log":false, "counter":true, "comment":"", "negate":["dport"]
             }]
         });
         let referenced: Policy = serde_json::from_value(data.clone()).unwrap();
@@ -534,6 +562,70 @@ mod tests {
         data["rules"][0]["service"]["value"] = json!("5010-5000");
         let invalid: Policy = serde_json::from_value(data).unwrap();
         assert!(invalid.compile(false).is_err());
+    }
+    #[test]
+    fn tcp_udp_port_compiles_to_one_rule() {
+        let mut policy = Policy::default();
+        let mut combined = Rule::allow("dns", "DNS", "input");
+        combined.service = Operand::Inline {
+            kind: "tcp-udp".into(),
+            value: "53".into(),
+        };
+        policy.rules.push(combined);
+
+        let compiled = policy.compile(false).unwrap();
+        let rules: Vec<_> = compiled["nftables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|command| command["add"].get("rule"))
+            .collect();
+        assert_eq!(rules.len(), 1);
+        let expr = rules[0]["expr"].as_array().unwrap();
+        assert!(expr.contains(&matches(
+            json!({"meta":{"key":"l4proto"}}),
+            json!({"set":["tcp","udp"]}),
+        )));
+        assert!(expr.contains(&matches(
+            json!({"payload":{"base":"th","offset":16,"len":16}}),
+            json!(53),
+        )));
+
+        policy.rules[0].negate.push("dport".into());
+        let negated = policy.compile(false).unwrap();
+        let expr = negated["nftables"][6]["add"]["rule"]["expr"]
+            .as_array()
+            .unwrap();
+        assert!(expr.contains(&json!({"match":{"op":"!=","left":{"payload":{"base":"th","offset":16,"len":16}},"right":53}})));
+        assert!(expr.contains(&matches(
+            json!({"meta":{"key":"l4proto"}}),
+            json!({"set":["tcp","udp"]}),
+        )));
+    }
+    #[test]
+    fn protocols_without_ports_and_sctp_ports() {
+        let mut policy = Policy::default();
+        let mut icmp = Rule::allow("icmp", "ICMP", "input");
+        icmp.service = Operand::Inline { kind: "protocol".into(), value: "icmp".into() };
+        policy.rules.push(icmp);
+        let mut sctp = Rule::allow("sctp", "SCTP", "input");
+        sctp.service = Operand::Inline { kind: "sctp".into(), value: "5000-5010".into() };
+        policy.rules.push(sctp);
+
+        let compiled = policy.compile(false).unwrap();
+        let rules: Vec<_> = compiled["nftables"].as_array().unwrap().iter()
+            .filter_map(|command| command["add"].get("rule")).collect();
+        assert_eq!(rules.len(), 2);
+        assert!(rules[0]["expr"].as_array().unwrap().contains(&matches(
+            json!({"meta":{"key":"l4proto"}}), json!({"set":[1,58]}),
+        )));
+        assert!(rules[1]["expr"].as_array().unwrap().contains(&matches(
+            json!({"payload":{"protocol":"sctp","field":"dport"}}),
+            json!({"range":[5000,5010]}),
+        )));
+        policy.rules[0].negate.push("dport".into());
+        assert!(policy.compile(false).is_err());
+        assert!(compile_value("protocol", "unknown").is_err());
     }
     #[test]
     fn bounded_logging_does_not_change_verdict() {
