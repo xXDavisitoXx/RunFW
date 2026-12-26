@@ -45,7 +45,7 @@ En modo **web** la escucha inicial es `0.0.0.0:8443` y `[::]:8443` cuando hay IP
 | --- | --- |
 | Edición | Borrador local de la pestaña. Se pierde al cerrarla. |
 | Update | Valida y guarda una revisión pendiente compartida en SQLite. El motor conectado ejecuta también la comprobación de nft. |
-| Discard | Descarta el borrador y la revisión pendiente compartida tras pedir confirmación. |
+| Descartar | Descarta solo los cambios locales sin guardar y recupera la última revisión guardada. No modifica la revisión compartida ni nftables. |
 | Apply | Instala la revisión pendiente como prueba durante 120 segundos. |
 | Revert | Prueba la revisión anterior confirmada. La primera reversión puede retirar la tabla si antes no existía. |
 | Confirmar | Requiere una conexión HTTPS abierta después de la instalación. Conserva una única versión anterior. |

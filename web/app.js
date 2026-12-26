@@ -96,7 +96,7 @@ function render(){
  ${waiting?`<div class="banner row"><strong>Política temporal hasta ${date(waiting.until)}. Confirma desde una conexión HTTPS nueva.</strong><div>${button('cancel','Revertir ahora','','',!canApply())}${button('confirm','Confirmar','','primary',!canApply())}</div></div>`:''}
  ${!state?'<div class="banner">No se pudo consultar el motor. Comprueba el servicio y el socket de RunFW.</div>':''}
  <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
- ${['policy','objects'].includes(page)?`<div class="actions">${button('discard','Discard','trash','',!edit()||(!dirty&&!state.staged))}${button('revert','Revert','back','',!canApply()||!state?.can_revert||!!state?.staged||dirty||!!waiting||sync!=='ok')}${button('update','Update','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
+ ${['policy','objects'].includes(page)?`<div class="actions">${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||!!state?.staged||dirty||!!waiting||sync!=='ok')}${button('update','Update','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
  else if(page==='objects')objects();
@@ -454,13 +454,19 @@ async function action(op,arg){
  }
  if(op==='remove'){if(confirm('¿Eliminar el usuario '+arg+'?')){await api('remove_user',{name:arg});render()}return}
  if(op==='confirm_listen'){await api(op);await reload();return}
- if(op==='discard'&&!confirm('¿Descartar el borrador local y la actualización pendiente de todos los usuarios?'))return;
+ if(op==='discard'){
+  if(!dirty||!confirm('¿Descartar tus cambios sin guardar? Se conservará la última revisión guardada.'))return;
+  draft=structuredClone((state.staged||state.active)||blank());
+  dirty=false;ruleEditor=null;
+  render();
+  return
+ }
  if(op==='apply'||op==='revert'){
   const p=op==='apply'?state.staged:state.previous;
   modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet runfw.`:'Se retirará la tabla inet runfw.'} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 120 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
  }
  if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
- if(op!=='discard'||state.staged)await api(op,{version:state.version,policy:op==='update'?draft:undefined});
+ await api(op,{version:state.version,policy:op==='update'?draft:undefined});
  await reload(op==='update')
 }
 document.addEventListener('click',e=>{
