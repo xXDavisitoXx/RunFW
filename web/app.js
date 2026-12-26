@@ -315,7 +315,7 @@ function editRule(i){
  form.querySelector(editable?'[name=name]':'[data-op=closeRule]').focus();
  if(!editable)return;
  const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]'),problemMessage=problem.querySelector('.problem-message'),problemFixes=problem.querySelector('.problem-fixes');
- problem.onclick=e=>{
+ form.onclick=e=>{
   const fix=e.target.closest('[data-fix-field]');
   if(!fix)return;
   const field=form.elements[fix.dataset.fixField];
