@@ -81,7 +81,7 @@ const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toStr
 function operandText(operand){
  if(typeof operand==='string')return draft.objects.find(o=>o.id===operand)?.name||'';
  if(!operand)return '';
- return operand.kind==='address'?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
+ return operand.kind==='address'||['tcp','udp'].includes(operand.kind)?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
 }
 const matchText=operand=>operandText(operand)||'Any';
 const uses=o=>draft.rules.filter(r=>[r.src,r.dst,r.service].includes(o.id));
@@ -176,14 +176,14 @@ function editObject(i){
 function operandField(name,label,operand,editable){
  const service=name==='service';
  const reference=typeof operand==='string'?operand:'';
- const examples=service?'443 (TCP) o UDP 5000-5010':'192.0.2.10 o 192.0.2.0/24';
- return `<div class="operand-field" data-operand="${name}">
-  <label for="rule-${name}">${label}</label>
+ const examples=service?'Ejemplo: 443 o 5000-5010':'Ejemplo: 192.0.2.10 o 192.0.2.0/24';
+ const field=`<div class="operand-field${service?' service-port':''}" ${service?'':'data-operand="'+name+'"'}>
+  <label for="rule-${name}">${service?'Puerto':label}</label>
   <div class="operand-control">
    <input id="rule-${name}" name="${name}" value="${esc(operandText(operand))}" data-reference="${esc(reference)}"
    placeholder="Any o None" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
-   <button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
-    aria-label="Elegir ${label.toLowerCase()} en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>
+   ${service?'':`<button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
+    aria-label="Elegir ${label.toLowerCase()} en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>`}
   </div>
   <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
   <div class="object-picker panel" id="picker-${name}" hidden>
@@ -192,18 +192,25 @@ function operandField(name,label,operand,editable){
    <p class="muted picker-empty" role="status" hidden></p>
   </div>
  </div>`;
+ if(service)return `<div class="service-field" data-operand="service">
+  <div class="service-port">${field}</div>
+  <div class="service-protocols"><label>Protocolos</label><div class="protocol-select"><button type="button" class="protocol-toggle" aria-expanded="false">TCP</button><div class="protocol-menu" hidden>${['tcp','udp'].map(proto=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}" ${proto==='tcp'?'checked':''}><span>${proto.toUpperCase()}</span></label>`).join('')}</div></div></div>
+  <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="Elegir Puerto en Object Explorer" title="Elegir en Object Explorer">${icon('plus')}</button>
+ </div>`;
+ return field;
 }
 function readOperand(field){
  if(field.dataset.reference)return field.dataset.reference;
  const value=field.value.trim();
- if(!value||value.toLowerCase()==='any')return '';
+ if(!value||['any','none'].includes(value.toLowerCase()))return '';
  if(field.name!=='service')return {kind:'address',value};
  if(value.toLowerCase()==='icmpv6 neighbor-discovery')return {kind:'icmpv6',value:'neighbor-discovery'};
  const service=value.match(/^(tcp|udp)\s+(.+)$/i);
- return service?{kind:service[1].toLowerCase(),value:service[2]}:{kind:'tcp',value};
+ if(service)return {kind:service[1].toLowerCase(),value:service[2]};
+ return {kind:'multi',value};
 }
 function closePicker(form,focus=false){
- const toggle=form.querySelector('[aria-expanded="true"]');
+ const toggle=form.querySelector('[data-picker][aria-expanded="true"]');
  if(!toggle)return;
  document.getElementById(toggle.getAttribute('aria-controls')).hidden=true;
  toggle.setAttribute('aria-expanded','false');
@@ -230,7 +237,7 @@ function editRule(i){
    ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
-   ${operandField('service','Servicio',item.service,editable)}
+   ${operandField('service','Puerto',item.service,editable)}
    ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any o None"')}
    ${input('output','Interfaz de salida',item.output,'text','placeholder="Any o None"')}
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden><label class="ct-option"><input type="checkbox" name="ctAny" ${!item.ct?'checked':''}><span>Any</span></label><label class="ct-option"><input type="checkbox" name="ctNone"><span>None</span></label>${['new','established,related','established','related','invalid','untracked'].map(ct=>`<label class="ct-option"><input type="checkbox" name="ct" value="${ct}" ${item.ct?.split(',').includes(ct)?'checked':''}><span>${ct}</span></label>`).join('')}</div></div></label>
@@ -239,7 +246,7 @@ function editRule(i){
    ${['enabled','log'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${j?'Registrar en el journal':'Habilitada'}</label>`).join('')}</div>
    <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
   </div>
-  ${editable?`<p class="red" role="alert" hidden></p><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
+  ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span><span class="problem-fixes"></span></div><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
  </fieldset>`;
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
@@ -292,10 +299,31 @@ function editRule(i){
    closePicker(form);
    field.focus();
   };
+  if(field.name==='service'){
+   const protocols=[...group.querySelectorAll('.protocol-menu input')],protocolToggle=group.querySelector('.protocol-toggle'),protocolMenu=group.querySelector('.protocol-menu');
+   const current=typeof item.service==='object'&&item.service?.kind?item.service.kind:'tcp';
+   protocols.forEach(input=>input.checked=typeof item.service==='string'?false:input.value===current);
+   const updateProtocols=()=>{protocolToggle.textContent=protocols.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'Protocolo';protocolMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));};
+   protocolToggle.onclick=()=>{protocolMenu.hidden=!protocolMenu.hidden;protocolToggle.setAttribute('aria-expanded',String(!protocolMenu.hidden));};
+   protocolMenu.onclick=e=>e.stopPropagation();
+   protocols.forEach(input=>input.onchange=updateProtocols);updateProtocols();
+   field.addEventListener('input',()=>{if(!field.dataset.reference){protocols.forEach(input=>input.checked=true);updateProtocols();}});
+   const closeProtocols=e=>{if(!group.contains(e.target)){protocolMenu.hidden=true;protocolToggle.setAttribute('aria-expanded','false');}};
+   document.addEventListener('click',closeProtocols);
+  }
  }
  form.querySelector(editable?'[name=name]':'[data-op=closeRule]').focus();
  if(!editable)return;
- const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]');
+ const fields=form.querySelector('fieldset'),problem=form.querySelector('[role=alert]'),problemMessage=problem.querySelector('.problem-message'),problemFixes=problem.querySelector('.problem-fixes');
+ problem.onclick=e=>{
+  const fix=e.target.closest('[data-fix-field]');
+  if(!fix)return;
+  const field=form.elements[fix.dataset.fixField];
+  field.value=fix.dataset.fixValue;
+  field.dataset.reference='';
+  problem.hidden=true;
+  field.focus();
+ };
  form.onsubmit=async e=>{
   e.preventDefault();
   if(fields.disabled||!edit())return;
@@ -306,17 +334,29 @@ function editRule(i){
    const data=Object.fromEntries(new FormData(form));
    data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
    delete data.ctAny;delete data.ctNone;
-   for(const key of ['src','dst','service'])data[key]=readOperand(form.elements[key]);
+   for(const key of ['src','dst'])data[key]=readOperand(form.elements[key]);
+   const serviceField=form.elements.service,serviceGroup=serviceField.closest('[data-operand]');
+   const serviceProtocols=[...serviceGroup.querySelectorAll('.protocol-menu input:checked')].map(input=>input.value);
+   let service=readOperand(serviceField);
+   if(service&&typeof service==='object'&&service.kind==='multi'){
+    if(!serviceProtocols.length)throw Error('Selecciona TCP, UDP o ambos para el puerto.');
+    service=serviceProtocols.map(kind=>({kind,value:service.value}));
+   }else if(service&&typeof service==='object'&&service.kind==='tcp'&&serviceField.value.trim()&&!serviceProtocols.length){
+    throw Error('Selecciona TCP, UDP o ambos para el puerto.');
+   }
+   data.service=Array.isArray(service)?service[0]:service;
+   const extraServices=Array.isArray(service)?service.slice(1):[];
    data.target=target.closest('[data-nat-target]').hidden?'':data.target;
    data.enabled=!!data.enabled;data.log=!!data.log;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];
    const copy=structuredClone(draft),record={...data,id:item.id};
-   if(i===undefined)copy.rules.push(record);
+   if(i===undefined){copy.rules.push(record);for(const extra of extraServices)copy.rules.push({...record,id:newId(),service:extra,name:`${record.name} (${extra.kind.toUpperCase()})`});}
    else{
     const index=copy.rules.findIndex(r=>r.id===item.id);
     if(index===-1)throw Error('La regla se ha eliminado del borrador.');
     copy.rules[index]=record;
+    for(const extra of extraServices)copy.rules.splice(index+1,0,{...record,id:newId(),service:extra,name:`${record.name} (${extra.kind.toUpperCase()})`});
    }
    fields.disabled=true;
    await api('preview',{policy:copy});
@@ -329,7 +369,12 @@ function editRule(i){
    changed();
    const index=draft.rules.findIndex(r=>r.id===item.id);
    $(`[data-op="rule:${index}"]`)?.focus();
-  }catch(e){problem.textContent=e.message;problem.hidden=false}
+  }catch(e){
+   const message=e.message||String(e),direction=message.match(/^(Origen|Destino):/),fieldName=direction?.[1]==='Origen'?'src':direction?.[1]==='Destino'?'dst':'';
+   problemMessage.textContent=message;
+   problemFixes.innerHTML=fieldName?`<button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="None">Usar None</button>`:'';
+   problem.hidden=false;
+  }
   finally{fields.disabled=false}
  };
  form.onkeydown=e=>{
