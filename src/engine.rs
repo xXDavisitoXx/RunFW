@@ -607,34 +607,21 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
         recover(&mut db, false, true).await?
     }
     let listener = bind(socket)?;
-    let mut deadline = None;
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {biased;
             _=timer.tick()=>{
-                if deadline.is_some_and(|t|tokio::time::Instant::now()>=t){
-                    match recover(&mut db,false,true).await{
-                        Ok(())=>deadline=None,
-                        Err(e)=>eprintln!("Recuperación pendiente: {e}"),
-                    }
+                if let Err(e)=recover(&mut db,false,false).await{
+                    eprintln!("Recuperación pendiente: {e}");
                 }
             },
             conn=listener.accept()=>{
                 let (mut stream,_)=conn?;
                 let Ok(Ok(data))=timeout(Duration::from_secs(2),read_frame(&mut stream,600_000)).await else{continue};
                 let Ok(cmd)=serde_json::from_slice::<Command>(&data) else{continue};
-                let transition=matches!(cmd.op.as_str(),"apply"|"revert"|"confirm"|"cancel"|"begin_listen"|"confirm_listen"|"rollback_listen");
-                let started=tokio::time::Instant::now();
                 let reply=match dispatch(&mut db,cmd,true).await{
                     Ok(v)=>json!({"result":v}),Err(e)=>json!({"error":e.to_string()})
                 };
-                if transition {
-                    match load(&db)?.pending {
-                        None=>deadline=None,
-                        Some(_) if deadline.is_none()=>deadline=Some(started+Duration::from_secs(30)),
-                        _=>{}
-                    }
-                }
                 let _=timeout(Duration::from_secs(2),write_frame(&mut stream,&serde_json::to_vec(&reply)?)).await;
             }
         }
