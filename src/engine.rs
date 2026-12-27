@@ -657,7 +657,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
     if c.op == "preview" {
         let table = s.table();
         return sync_web_rule(&s, c.policy.ok_or("Falta política")?)
-            .compile(table, live && current(table).await?.is_some() || s.snapshot.is_some());
+            .compile(table, false);
     }
     ensure(
         c.version == s.version,
@@ -694,11 +694,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         match c.op.as_str() {
             "update" => {
                 let p = sync_web_rule(&s, c.policy.ok_or("Falta la política")?);
-                let table = s.table();
-                let data = serde_json::to_vec(&p.compile(table, (live && current(table).await?.is_some()) || s.snapshot.is_some())?)?;
-                if live {
-                    nft(&["-j", "-c", "-f", "-"], data).await?;
-                }
+                p.compile(s.table(), false)?;
                 s.staged = Some(p);
             }
             "discard" => s.staged = None,
@@ -709,7 +705,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                     ensure(s.can_revert, "No hay una política anterior para revertir")?;
                     s.previous.clone()
                 } else {
-                    Some(s.staged.clone().ok_or("Primero pulsa Update")?)
+                    Some(s.staged.clone().ok_or("Primero pulsa Guardar política")?)
                 };
                 start_trial(db, &mut s, &c, next, None, true).await?;
                 return Ok(json!({}));
@@ -822,8 +818,10 @@ mod tests {
     #[tokio::test]
     async fn staged_edits_are_versioned() {
         let mut db = open(Path::new(":memory:")).unwrap();
-        dispatch(&mut db, cmd("update", 0), false).await.unwrap();
+        dispatch(&mut db, cmd("update", 0), true).await.unwrap();
         assert_eq!(load(&db).unwrap().staged, Some(sample()));
+        assert!(load(&db).unwrap().active.is_none());
+        assert!(load(&db).unwrap().pending.is_none());
         assert!(dispatch(&mut db, cmd("discard", 0), false).await.is_err());
         assert!(dispatch(&mut db, cmd("apply", 1), false).await.is_err());
         dispatch(&mut db, cmd("discard", 1), false).await.unwrap();

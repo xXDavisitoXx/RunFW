@@ -781,7 +781,9 @@ async function action(op,arg){
  }
  if(op==='apply'||op==='revert'){
   const p=op==='apply'?state.staged:state.previous;
-  modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet ${esc(state.managed_table)}.`:`Se retirará la tabla inet ${esc(state.managed_table)}.`}${op==='revert'&&state.staged?' La revisión guardada pendiente se descartará al confirmar.':''}${op==='apply'&&hasExternalPolicy()?' Las tablas existentes seguirán activas y sus políticas pueden afectar al tráfico.':''} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 30 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
+  const replacing=op==='apply'&&state.external?.nftables.some(row=>row.table?.family==='inet'&&row.table.name===state.managed_table);
+  const otherTables=op==='apply'&&state.external?.nftables.some(row=>row.table&&(row.table.family!=='inet'||row.table.name!==state.managed_table));
+  modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet ${esc(state.managed_table)}.`:`Se retirará la tabla inet ${esc(state.managed_table)}.`}${op==='revert'&&state.staged?' La revisión guardada pendiente se descartará al confirmar.':''}${replacing?' La tabla existente se sustituirá al aplicar; si se cancela o caduca, se restaurará.':''}${otherTables?' Las demás tablas existentes seguirán activas y sus políticas pueden afectar al tráfico.':''} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 30 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
  }
  if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
  await api(op,{version:state.version,policy:op==='update'?draft:undefined});
