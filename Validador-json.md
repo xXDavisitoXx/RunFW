@@ -1,0 +1,55 @@
+# Validador del JSON de políticas
+
+## Qué ocurre al pulsar «Guardar política»
+
+El botón envía la operación `update` al motor. La política no se guarda directamente como texto sin comprobar: primero se convierte al modelo tipado `Policy` y se valida mediante `Policy::compile(...)`.
+
+Si la validación termina correctamente, RunFW guarda la política como una **revisión pendiente** en SQLite (`policy.db`). También registra la operación y aumenta la versión de la política. Guardar no instala todavía las reglas en `nftables`.
+
+## Comprobaciones realizadas
+
+El validador comprueba, entre otros aspectos:
+
+- que el JSON tenga la estructura y los tipos esperados por el modelo `Policy`;
+- el límite de reglas y objetos;
+- los identificadores válidos y no duplicados;
+- los nombres de objetos no repetidos;
+- la longitud y el contenido permitido de nombres y comentarios;
+- iconos y colores admitidos;
+- referencias a objetos y grupos existentes;
+- ciclos, tipos incompatibles y límites de expansión de grupos;
+- cadenas base válidas (`input`, `forward` y `output`);
+- familias IP válidas (`ip` o `ip6`);
+- estados de conexión válidos y sin duplicados;
+- protocolos, interfaces, direcciones y puertos compatibles;
+- acciones y destinos admitidos;
+- límites de negaciones, expresiones y tamaños de reglas.
+
+Durante esta fase también se genera el JSON de comandos que se utilizará para construir la tabla gestionada de `nftables`. Si alguna comprobación falla, se devuelve un error y la revisión no se guarda.
+
+## Comprobación contra nftables
+
+La comprobación del propio `nftables` se hace al pulsar **Apply**, antes de modificar el firewall. RunFW genera una transacción completa y la envía primero con:
+
+```text
+nft -j -c -f -
+```
+
+La opción `-c` hace que `nft` compruebe la transacción sin aplicarla. Si `nft` rechaza el JSON, la instalación se cancela y se recupera el estado anterior.
+
+Si la comprobación es correcta, RunFW verifica que la tabla no haya cambiado por un proceso externo y entonces envía la misma transacción para instalarla:
+
+```text
+nft -j -f -
+```
+
+Después consulta la tabla y verifica que la instalación pertenece a RunFW. La política queda inicialmente en una prueba temporal de 30 segundos y debe confirmarse desde una conexión HTTPS nueva.
+
+## Resumen
+
+| Acción | Resultado |
+|---|---|
+| Guardar política | Valida el modelo, genera el JSON de `nftables` y guarda una revisión pendiente en SQLite. |
+| Apply | Comprueba el JSON con `nft -j -c -f -` y, si todo es correcto, instala la transacción. |
+| Confirmar | Convierte la instalación temporal en la política activa. |
+
