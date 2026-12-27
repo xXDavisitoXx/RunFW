@@ -847,6 +847,11 @@ mod tests {
             parent
         );
         let mut policy = grouped_policy();
+        // Exercise TCP flags against nft's JSON parser and the kernel in the same isolated namespace.
+        let mut flags = Rule::allow("flags", "Flags TCP", "input");
+        flags.tcp_flags = vec!["syn".into(), "ack".into()];
+        flags.log = true;
+        policy.rules.push(flags);
         // Validate and install positive and negated groups in a private network namespace.
         for replace in [false, true] {
             if replace {
