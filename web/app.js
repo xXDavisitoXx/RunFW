@@ -97,7 +97,7 @@ async function start(){
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='policy';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
- clearTimeout(logView.timer);Object.assign(logView,{rows:[],query:'',filters:[],auto:false,updated:0,error:'',selected:''});
+ clearTimeout(logView.timer);Object.assign(logView,{rows:[],query:'',auto:false,updated:0,error:'',selected:''});
  try{await reload()}catch(e){stateError=e.message;render()}
 }
 async function reload(keepRuleEditor=false){
@@ -624,7 +624,7 @@ function closeRule(){
  ruleEditor=null;
  ($(`[data-op="rule:${index}"]`)||$('[data-op=rule]'))?.focus();
 }
-const logView={period:'24h',since:'',until:'',limit:200,query:'',filters:[],target:'src',auto:false,interval:10,rows:[],updated:0,error:'',busy:false,request:0,timer:null,selected:''};
+const logView={period:'24h',since:'',until:'',limit:200,query:'',auto:false,interval:10,rows:[],updated:0,error:'',busy:false,request:0,timer:null,selected:''};
 const logPeriods=[['1h','Última hora'],['today','Hoy'],['24h','Últimas 24 horas'],['yesterday','Ayer'],['week','Esta semana'],['7d','Últimos 7 días'],['month','Este mes'],['30d','Últimos 30 días'],['all','Todo el tiempo'],['custom','Personalizado']];
 function logQuery(){
  const now=new Date(),start=new Date(now);let since=null,until=null;
@@ -709,9 +709,10 @@ function logMatches(e,term,names){
 function logResults(){
  const names=logNames();let terms;
  try{terms=logTerms(logView.query);$('#log-query-error').textContent=''}catch(error){$('#log-query-error').textContent=error.message;terms=null}
- const events=terms?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&terms.every(t=>logMatches(e,t,names))&&logView.filters.every(f=>{const o=draft.objects.find(o=>o.id===f.id);return !!o&&logObjectMatch(o,e,f.field)})):[];
+ const grouped=terms?terms.reduce((groups,t)=>{const key=t.field||Symbol();if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);return groups},new Map()):null;
+ const events=grouped?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&[...grouped.values()].every(group=>group.some(t=>logMatches(e,t,names)))):[];
  $('#log-count').textContent=`${events.length} de ${logView.rows.length} eventos recibidos`;
- $('#log-chips').innerHTML=(logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'): '')+logView.filters.map((f,i)=>button('logRemove:'+i,({src:'Origen',dst:'Destino',any:'Origen o destino',service:'Servicio'}[f.field])+': '+(draft.objects.find(o=>o.id===f.id)?.name||'Objeto eliminado')+' ×','objects')).join('');
+ $('#log-chips').innerHTML=logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'):'';
  const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td>${esc(date(e.ts))}</td><td><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td>${logEntity(e,'src')}</td><td>${logEntity(e,'dst')}</td><td>${logEntity(e,'service')}</td><td>${esc(e.SPT||'—')}</td><td>${esc(names.get(e.rule)||e.rule)}</td><td>${esc(e.IN||'—')}</td><td>${esc(e.OUT||'—')}</td></tr>`).join('');
  const scroll=$('#log-table .scroll'),top=scroll?.scrollTop||0,left=scroll?.scrollLeft||0;
  $('#log-table').innerHTML=table(['Hora','Acción','Origen','Destino','Servicio','Puerto origen','Regla','Entrada','Salida'],rows,'events')+(rows?'':empty('Sin coincidencias',logView.rows.length?'Ajusta los filtros o amplía el intervalo de tiempo.':'No se recibieron eventos. Comprueba el registro de las reglas y el acceso al journal.','logs'));
@@ -721,24 +722,27 @@ function logResults(){
 }
 function logsPanel(){
  if(page!=='logs')return;
- const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('[data-filter=log-objects]')?.value||'';
- $('#view').innerHTML=`<div class="work log-work ${explorer?'':'closed'}"><section class="panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label>${mini('explorer','panel','Mostrar u ocultar Explorer')}</div></div>
- <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
+ const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('#log-object-search')?.value||'',pickerOpen=!!$('#log-object-picker')&&!$('#log-object-picker').hidden;
+ $('#view').innerHTML=`<div class="log-work"><section class="panel log-panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label></div></div>
+ <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="Elegir objeto para la consulta" aria-label="Elegir objeto para la consulta" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="Insertar ${esc(o.name)} en la consulta">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos de red','Crea equipos o redes desde Objetos.','objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
  ${logView.period==='custom'?`<div class="bar actions">${input('logSince','Desde',logView.since,'datetime-local')}${input('logUntil','Hasta',logView.until,'datetime-local')}<small>Hora local del navegador</small></div>`:''}
- <div class="bar log-help"><span>Filtros:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar filtros','close')}</div></form>
+ <div class="bar log-help"><span>Atajos:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar consulta','close')}</div></form>
  <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?'Consultando journal…':logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?'Actualizado '+new Date(logView.updated).toLocaleTimeString('es-ES'):'Sin consultar'}</span><small>El límite se aplica antes de filtrar · retención de journald</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>
- ${explorer?`<section class="panel log-explorer"><div class="bar row"><h3>Explorer</h3><span class="pill">Filtrar logs</span></div><div class="bar stack compact"><label>Añadir objeto como<select id="log-target">${[['src','Origen'],['dst','Destino'],['any','Origen o destino']].map(([k,v])=>`<option value="${k}" ${logView.target===k?'selected':''}>${v}</option>`).join('')}</select></label>${search('log-objects','Buscar objetos…')}<small>Los servicios filtran por protocolo y puerto de destino. Los grupos incluyen sus miembros.</small></div><div class="scroll" id="log-objects">${draft.objects.map((o,i)=>`<button class="object" data-op="logObject:${i}" title="Añadir como filtro">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span>${icon('plus')}</button>`).join('')||empty('Sin objetos','Crea objetos desde la pestaña Objetos.','objects')}</div></section>`:''}</div>`;
+ </div>`;
  $('#log-form').onsubmit=e=>{e.preventDefault();readLogControls();fetchLogs()};
  $('#log-period').onchange=e=>{readLogControls();logView.period=e.target.value;logsPanel();if(logView.period!=='custom')fetchLogs()};
  $('#log-query').oninput=e=>{logView.query=e.target.value;logResults()};
  $('#log-limit').onchange=()=>{readLogControls();fetchLogs()};
  $('#log-interval').onchange=e=>{logView.interval=Number(e.target.value);scheduleLogs()};
- if($('#log-target'))$('#log-target').onchange=e=>logView.target=e.target.value;
+ $('#log-object-search').oninput=e=>filterLogObjects(e.target.value);
  for(const field of document.querySelectorAll('[name=logSince],[name=logUntil]'))field.onchange=readLogControls;
  logResults();
- const objectInput=$('[data-filter=log-objects]');if(objectInput){objectInput.value=objectSearch;objectInput.dispatchEvent(new Event('input',{bubbles:true}))}
+ const objectInput=$('#log-object-search');if(objectInput){objectInput.value=objectSearch;filterLogObjects(objectSearch)}
  const restore=focusId?document.getElementById(focusId):focusName?document.getElementsByName(focusName)[0]:null;
  if(restore){restore.focus({preventScroll:true});if(selection!==null&&selection!==undefined&&restore.setSelectionRange)try{restore.setSelectionRange(selection,selectionEnd)}catch{}}
+}
+function filterLogObjects(value){
+ for(const row of $('#log-objects')?.querySelectorAll('button.object')||[])row.hidden=!row.textContent.toLocaleLowerCase().includes(value.toLocaleLowerCase());
 }
 function readLogControls(){
  logView.query=$('#log-query')?.value??logView.query;logView.limit=Number($('#log-limit')?.value||logView.limit);
@@ -827,16 +831,21 @@ async function action(op,arg){
  }
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
- if(op==='logClear'){logView.filters=[];logRule='';logView.query='';$('#log-query').value='';logResults();return}
+ if(op==='logClear'){logRule='';logView.query='';$('#log-query').value='';logResults();return}
+ if(op==='logPicker'){const picker=$('#log-object-picker');picker.hidden=!picker.hidden;const toggle=$('[data-op=logPicker]');toggle?.setAttribute('aria-expanded',String(!picker.hidden));if(!picker.hidden){$('#log-object-search').value='';filterLogObjects('');$('#log-object-search').focus()}return}
  if(op==='logRefresh'){readLogControls();await fetchLogs();return}
  if(op==='logAuto'){readLogControls();logView.auto=!logView.auto;logsPanel();scheduleLogs();return}
  if(op==='logRuleClear'){logRule='';logResults();return}
- if(op==='logRemove'){logView.filters.splice(Number(arg),1);logResults();return}
- if(op==='logDetailClear'){logView.selected='';logResults();return}
+  if(op==='logDetailClear'){logView.selected='';logResults();return}
  if(op==='logObject'){
-  const o=draft.objects[Number(arg)];if(!o)return;
-  const field=isAddress(o)?logView.target:'service';
-  if(!logView.filters.some(f=>f.id===o.id&&f.field===field))logView.filters.push({id:o.id,field});
+  const o=draft.objects[Number(arg)];if(!o||!isAddress(o))return;
+  const input=$('#log-query'),query=input.value;
+  const quoted='"'+o.name.replaceAll('"','')+'"';
+  // The field shortcut, if any, is already part of the query.
+  const next=query+(query&&!/(?:^|\s)[a-z]+:\s*$/i.test(query)?' ':'')+quoted;
+  input.value=next;logView.query=next;
+  $('#log-object-picker').hidden=true;$('[data-op=logPicker]').setAttribute('aria-expanded','false');
+  input.focus();input.setSelectionRange(next.length,next.length);
   logResults();return;
  }
  if(op==='logField'){const input=$('#log-query');input.value+=(input.value?' ':'')+arg+':';input.focus();logView.query=input.value;return}
@@ -881,7 +890,7 @@ async function action(op,arg){
    draft.drop_by_default=Object.keys(o).filter(k=>o[k]==='drop');changed()
   });return
  }
- if(op==='explorer'){explorer=!explorer;if(page==='logs')logsPanel();else policy();return}
+ if(op==='explorer'){explorer=!explorer;policy();return}
  if(op==='object'){editObject(i);return}
  if(op==='rule'){editRule(i);return}
  if(op==='uses'){
@@ -933,6 +942,8 @@ async function action(op,arg){
 document.addEventListener('click',e=>{
  const openPicker=ruleEditor?.querySelector('[aria-expanded="true"]');
  if(openPicker&&!openPicker.closest('[data-operand]').contains(e.target))closePicker(ruleEditor);
+ const logPicker=$('#log-object-picker');
+ if(logPicker&&!logPicker.hidden&&!e.target.closest('#log-object-picker,[data-op=logPicker]')){logPicker.hidden=true;$('[data-op=logPicker]')?.setAttribute('aria-expanded','false')}
  const btn=e.target.closest('button[data-op]');
  if(btn){action(...btn.dataset.op.split(':')).catch(e=>notice(e.message));return}
  const eventRow=e.target.closest('[data-log]');if(eventRow){logView.selected=eventRow.dataset.log;logResults();return}
