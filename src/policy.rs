@@ -1,8 +1,15 @@
+pub mod discovery;
+
 use crate::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+
+pub const DEFAULT_TABLE: &str = "runfw";
+
+const MAX_RULES: usize = 1000;
+const MAX_RULE_BYTES: usize = 512 * 1024;
 
 const WEB_RULE: &str = "runfw-web-access";
 
@@ -38,6 +45,8 @@ pub struct Rule {
     id: String,
     name: String,
     chain: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    family: String,
     src: Operand,
     dst: Operand,
     service: Operand,
@@ -258,8 +267,8 @@ fn matches(left: Value, right: Value) -> Value {
     json!({"match":{"op":"==","left":left,"right":right}})
 }
 
-pub fn delete_table() -> Value {
-    json!({"delete":{"table":{"family":"inet","name":"runfw"}}})
+pub fn delete_table(table: &str) -> Value {
+    json!({"delete":{"table":{"family":"inet","name":table}}})
 }
 
 impl Policy {
@@ -351,9 +360,9 @@ impl Policy {
     }
 
     // The engine only accepts this typed model. No nft command comes from the client.
-    pub fn compile(&self, replace: bool) -> Result<Value> {
+    pub fn compile(&self, table: &str, replace: bool) -> Result<Value> {
         ensure(
-            self.rules.len() <= 1000 && self.objects.len() <= 2000,
+            self.rules.len() <= MAX_RULES && self.objects.len() <= 2000,
             "Demasiadas reglas u objetos",
         )?;
         ensure(
@@ -402,9 +411,9 @@ impl Policy {
         }
         let mut commands = vec![];
         if replace {
-            commands.push(delete_table());
+            commands.push(delete_table(table));
         }
-        commands.push(json!({"create":{"table":{"family":"inet","name":"runfw"}}}));
+        commands.push(json!({"create":{"table":{"family":"inet","name":table}}}));
         for (hook, ty, prio) in [
             ("input", "filter", 0),
             ("forward", "filter", 0),
@@ -417,7 +426,7 @@ impl Policy {
             } else {
                 "accept"
             };
-            commands.push(json!({"add":{"chain":{"family":"inet","table":"runfw","name":hook,"type":ty,"hook":hook,"prio":prio,"policy":policy}}}));
+            commands.push(json!({"add":{"chain":{"family":"inet","table":table,"name":hook,"type":ty,"hook":hook,"prio":prio,"policy":policy}}}));
         }
         let mut size = 0;
         for r in &self.rules {
@@ -428,6 +437,19 @@ impl Policy {
             let mut expr = vec![];
             let mut family = None;
             let hook = r.chain.as_str();
+            match r.family.as_str() {
+                "" => {}
+                "ip" | "ip6" => {
+                    let (protocol, name) = if r.family == "ip" {
+                        ("ip", "ipv4")
+                    } else {
+                        ("ip6", "ipv6")
+                    };
+                    family = Some(protocol);
+                    expr.push(matches(json!({"meta":{"key":"nfproto"}}), json!(name)));
+                }
+                _ => return Err("Familia IP desconocida".into()),
+            }
             if !r.ct.is_empty() {
                 let selected: Vec<_> = r.ct.split(',').collect();
                 ensure(
@@ -571,11 +593,11 @@ impl Policy {
             if r.counter { expr.push(json!({"counter":null})); }
             if r.log {
                 // Limit only the logging side effect. Never let a burst bypass a drop.
-                let mut logging = expr[..expr.len() - 1].to_vec();
+                let mut logging = expr[..expr.len() - usize::from(r.counter)].to_vec();
                 logging.push(json!({"limit":{"rate":10,"per":"second","burst":20}}));
                 logging.push(json!({"log":{"prefix":format!("RunFW:{}:{} ",r.id,r.action)}}));
                 if r.enabled {
-                    commands.push(rule(r, logging));
+                    commands.push(rule(table, r, logging));
                 }
             }
             let act = r.action.as_str();
@@ -598,9 +620,9 @@ impl Policy {
             };
             expr.push(verdict);
             if r.enabled {
-                let cmd = rule(r, expr);
+                let cmd = rule(table, r, expr);
                 size += cmd.to_string().len();
-                ensure(size <= 512 * 1024, "Política generada demasiado grande")?;
+                ensure(size <= MAX_RULE_BYTES, "Política generada demasiado grande")?;
                 commands.push(cmd);
             }
         }
@@ -614,6 +636,7 @@ impl Rule {
             id: id.into(),
             name: name.into(),
             chain: chain.into(),
+            family: String::new(),
             src: Operand::Reference(String::new()),
             dst: Operand::Reference(String::new()),
             service: Operand::Reference(String::new()),
@@ -631,8 +654,8 @@ impl Rule {
     }
 }
 
-fn rule(r: &Rule, expr: Vec<Value>) -> Value {
-    json!({"add":{"rule":{"family":"inet","table":"runfw","chain":r.chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
+fn rule(table: &str, r: &Rule, expr: Vec<Value>) -> Value {
+    json!({"add":{"rule":{"family":"inet","table":table,"chain":r.chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
 }
 
 #[cfg(test)]
@@ -662,8 +685,8 @@ mod tests {
         let policy: Policy = serde_json::from_value(customized.clone()).unwrap();
         assert_eq!(serde_json::to_value(&policy).unwrap(), customized);
         assert_eq!(
-            policy.compile(false).unwrap(),
-            original.compile(false).unwrap()
+            policy.compile(DEFAULT_TABLE, false).unwrap(),
+            original.compile(DEFAULT_TABLE, false).unwrap()
         );
     }
     fn grouped_policy() -> Policy {
@@ -687,7 +710,7 @@ mod tests {
     #[test]
     fn nested_groups_compile_and_follow_member_changes() {
         let mut policy = grouped_policy();
-        let compiled = policy.compile(false).unwrap();
+        let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
         let expr = compiled["nftables"][6]["add"]["rule"]["expr"]
             .as_array()
             .unwrap();
@@ -710,7 +733,7 @@ mod tests {
         );
         policy.objects[0].value = "203.0.113.10".into();
         policy.rules[0].negate = vec!["saddr".into(), "dport".into()];
-        let changed = policy.compile(false).unwrap();
+        let changed = policy.compile(DEFAULT_TABLE, false).unwrap();
         let expr = &changed["nftables"][6]["add"]["rule"]["expr"];
         assert_eq!(expr[0]["match"]["right"]["set"][0], "203.0.113.10");
         assert_eq!(expr[0]["match"]["op"], "!=");
@@ -722,7 +745,7 @@ mod tests {
             json!(["nested", "network", "hosts"])
         );
         let restored: Policy = serde_json::from_value(saved).unwrap();
-        assert_eq!(restored.compile(false).unwrap(), changed);
+        assert_eq!(restored.compile(DEFAULT_TABLE, false).unwrap(), changed);
     }
 
     #[test]
@@ -731,11 +754,11 @@ mod tests {
             {"id":"g","name":"Grupo","kind":"address-group","members":[],"comment":""},
             {"id":"s","name":"Servicios","kind":"service-group","members":[],"comment":""}
         ],"rules":[]})).unwrap();
-        assert!(policy.compile(false).is_ok());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_ok());
         let mut rule = Rule::allow("r", "Regla", "input");
         rule.src = Operand::Reference("g".into());
         policy.rules.push(rule);
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
     }
 
     #[test]
@@ -745,10 +768,10 @@ mod tests {
         policy.rules[0].dst = Operand::Multiple(vec![Operand::Reference("network".into()), Operand::Inline {kind:"address".into(),value:"203.0.113.1".into()}]);
         let saved = serde_json::to_value(&policy).unwrap();
         let restored: Policy = serde_json::from_value(saved).unwrap();
-        let compiled = restored.compile(false).unwrap();
+        let compiled = restored.compile(DEFAULT_TABLE, false).unwrap();
         assert_eq!(compiled["nftables"][6]["add"]["rule"]["expr"][0]["match"]["right"]["set"].as_array().unwrap().len(),3);
         policy.rules[0].src = Operand::Multiple(vec![Operand::Reference("web".into())]);
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
     }
 
     #[test]
@@ -764,29 +787,29 @@ mod tests {
             let mut policy = original.clone();
             policy.rules.clear();
             policy.objects[3].members = members.into_iter().map(String::from).collect();
-            assert!(policy.compile(false).is_err());
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         }
         let mut policy = original.clone();
         policy.objects[2].members = vec!["sources".into()];
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original.clone();
         policy.objects[1].value = "2001:db8::/32".into();
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original.clone();
         policy.objects[8].members = vec!["hosts".into()];
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original.clone();
         policy.objects[3].value = "192.0.2.1".into();
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original.clone();
         policy.objects[0].members = vec!["network".into()];
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original.clone();
         policy.rules[0].dst = Operand::Reference("services".into());
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         let mut policy = original;
         policy.objects.remove(0);
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
     }
 
     #[tokio::test]
@@ -803,7 +826,7 @@ mod tests {
             if replace {
                 policy.rules[0].negate = vec!["saddr".into(), "dport".into()];
             }
-            let compiled = serde_json::to_vec(&policy.compile(replace).unwrap()).unwrap();
+            let compiled = serde_json::to_vec(&policy.compile(DEFAULT_TABLE, replace).unwrap()).unwrap();
             for args in [vec!["-j", "-c", "-f", "-"], vec!["-j", "-f", "-"]] {
                 use tokio::io::AsyncWriteExt;
                 let mut child = tokio::process::Command::new("nft")
@@ -870,17 +893,17 @@ mod tests {
         let inline: Policy = serde_json::from_value(data.clone()).unwrap();
         assert_eq!(serde_json::to_value(&inline).unwrap(), data);
         assert_eq!(
-            inline.compile(false).unwrap(),
-            referenced.compile(false).unwrap()
+            inline.compile(DEFAULT_TABLE, false).unwrap(),
+            referenced.compile(DEFAULT_TABLE, false).unwrap()
         );
 
         data["rules"][0]["dst"]["value"] = json!("::1");
         let incompatible: Policy = serde_json::from_value(data.clone()).unwrap();
-        assert!(incompatible.compile(false).is_err());
+        assert!(incompatible.compile(DEFAULT_TABLE, false).is_err());
         data["rules"][0]["dst"]["value"] = json!("192.0.2.10");
         data["rules"][0]["service"]["value"] = json!("5010-5000");
         let invalid: Policy = serde_json::from_value(data).unwrap();
-        assert!(invalid.compile(false).is_err());
+        assert!(invalid.compile(DEFAULT_TABLE, false).is_err());
     }
     #[test]
     fn tcp_udp_port_compiles_to_one_rule() {
@@ -892,7 +915,7 @@ mod tests {
         };
         policy.rules.push(combined);
 
-        let compiled = policy.compile(false).unwrap();
+        let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
         let rules: Vec<_> = compiled["nftables"]
             .as_array()
             .unwrap()
@@ -911,7 +934,7 @@ mod tests {
         )));
 
         policy.rules[0].negate.push("dport".into());
-        let negated = policy.compile(false).unwrap();
+        let negated = policy.compile(DEFAULT_TABLE, false).unwrap();
         let expr = negated["nftables"][6]["add"]["rule"]["expr"]
             .as_array()
             .unwrap();
@@ -931,7 +954,7 @@ mod tests {
         sctp.service = Operand::Inline { kind: "sctp".into(), value: "5000-5010".into() };
         policy.rules.push(sctp);
 
-        let compiled = policy.compile(false).unwrap();
+        let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
         let rules: Vec<_> = compiled["nftables"].as_array().unwrap().iter()
             .filter_map(|command| command["add"].get("rule")).collect();
         assert_eq!(rules.len(), 2);
@@ -943,19 +966,19 @@ mod tests {
             json!({"range":[5000,5010]}),
         )));
         policy.rules[0].negate.push("dport".into());
-        assert!(policy.compile(false).is_err());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         assert!(compile_value("protocol", "unknown").is_err());
     }
     #[test]
     fn bounded_logging_does_not_change_verdict() {
         let mut p:Policy=serde_json::from_value(json!({"objects":[],"rules":[{"name":"drop","id":"a","chain":"input","src":"","dst":"","service":"","input":"","output":"","action":"drop","target":"","enabled":true,"log":true,"comment":""}]})).unwrap();
-        let v = p.compile(true).unwrap();
-        assert_eq!(v["nftables"][0], delete_table());
+        let v = p.compile(DEFAULT_TABLE, true).unwrap();
+        assert_eq!(v["nftables"][0], delete_table(DEFAULT_TABLE));
         let rules = v["nftables"].as_array().unwrap();
         assert!(rules[7].to_string().contains("limit"));
         assert!(!rules[8].to_string().contains("limit"));
         assert!(rules[8].to_string().contains("drop"));
         p.rules[0].src = Operand::Reference("gone".into());
-        assert!(p.compile(false).is_err());
+        assert!(p.compile(DEFAULT_TABLE, false).is_err());
     }
 }

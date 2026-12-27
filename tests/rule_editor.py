@@ -23,14 +23,16 @@ window.addEventListener('error',event=>errors.push(event.message));
 (async()=>{
  user={name:'Test',role:'admin',preferences:{}};
  let saved={version:1,sync:'editor',staged:{objects:[],rules:[]}};
- let rejectPreview=false;
+ let rejectPreview=false,externalInventory;
  api=async(op,args={})=>{
+  if(op==='me')return {user};
   if(op==='state')return structuredClone(saved);
+  if(op==='external_policy')return structuredClone(externalInventory);
   if(op==='preview'){
    if(rejectPreview)throw Error('Origen: dirección inválida');
    return {};
   }
-  if(op==='update'){saved.staged=structuredClone(args.policy);saved.version++;return {};}
+  if(op==='update'){saved.staged=structuredClone(args.policy);saved.initial_import=false;saved.version++;return {};}
   throw Error('Operación inesperada: '+op);
  };
  await reload();
@@ -133,16 +135,65 @@ window.addEventListener('error',event=>errors.push(event.message));
  await objectForm.onsubmit({preventDefault(){},currentTarget:objectForm});
  assert(dlg.open&&draft.objects.find(o=>o.id===group.id).name==='Oficina','La validación modificó el borrador');
  rejectPreview=false;dlg.close();
+ const template={...draft.rules[0],id:'default-input-drop',name:'Regla de plantilla'};
+ const imported={...template,id:'import-22',name:'SSH existente',family:'ip',service:{kind:'tcp',value:'22'}};
+ const unwanted={...imported,id:'import-80',name:'HTTP existente',service:{kind:'tcp',value:'80'}};
+ saved={version:2,sync:'ok',initial_import:true,staged:{objects:draft.objects,rules:[template]},
+  default_policy:{rules:[template]},external:{nftables:[
+   {table:{family:'ip',name:'legacy'}},
+   {chain:{family:'ip',table:'legacy',name:'input',hook:'input',policy:'accept',prio:0}},
+   {rule:{family:'ip',table:'legacy',chain:'input',comment:'SSH existente',expr:[{accept:null}]}},
+   {rule:{family:'ip',table:'legacy',chain:'input',expr:[{jump:{target:'custom'}}]}},
+   {table:{family:'inet',name:'runfw'}},
+   {chain:{family:'inet',table:'runfw',name:'input',hook:'input',policy:'drop',prio:0}},
+   {rule:{family:'inet',table:'runfw',chain:'input',comment:'runfw-default-input-drop',expr:[{drop:null}]}},
+   {rule:{family:'ip',table:'legacy',chain:'input',comment:'HTTP existente',expr:[{accept:null}]}}
+  ],candidates:{2:imported,6:{...template,id:'import-template'},7:unwanted},runfw_tables:['runfw']}};
+ tab='nat';await start();
+ assert(tab==='filter'&&$('.status').classList.contains('amber'),'Access Control debe abrirse al iniciar sesión');
+ assert($('#explorer')&&$('[data-op="tab:external"]')&&!$('.external-table'),'Debe conservar el Explorer y abrir Access Control');
+ await action('tab','external');
+ assert($('#explorer')&&$('.external-rule.origin-external')&&$('.external-rule.origin-template'),'El inventario debe estar disponible en su pestaña');
+ assert(getComputedStyle($('.external-chain')).backgroundColor!==getComputedStyle($('.external-rule.origin-external')).backgroundColor,'El naranja debe limitarse a las reglas');
+ await action('tab','filter');
+ assert($('#explorer')&&$('#rules .origin-external'),'Cambiar de pestaña debe conservar el borrador y el Explorer');
+ assert(dirty&&draft.rules.map(rule=>rule.id).join(',')==='import-22,import-80,default-input-drop','La importación debe ser local y conservar el orden');
+ assert(document.querySelectorAll('#rules .origin-external').length===3,'Faltan reglas detectadas en naranja');
+ assert(document.querySelectorAll('#rules .origin-template').length===1,'La plantilla se duplicó o perdió el color verde');
+ assert($('#rules .group td')&&getComputedStyle($('#rules .group td')).backgroundColor!==getComputedStyle($('#rules .origin-external')).backgroundColor,'La cadena no debe estar resaltada');
+ await action('nativeRule','3');
+ assert(dlg.open&&dlg.textContent.includes('custom'),'Faltan los detalles de la regla nativa');
+ dlg.close();
+ const savedConfirm=window.confirm;window.confirm=()=>true;
+ await action('deleteRule','1');
+ window.confirm=savedConfirm;
+ editRule(0);form=ruleEditor;
+ form.elements.name.value='SSH revisado';
+ await form.onsubmit(new Event('submit',{cancelable:true}));
+ assert(draft.rules[0].family==='ip','La edición perdió la familia IP');
+ await action('update');
+ assert(!dirty&&!draft.rules.some(rule=>rule.id===unwanted.id),'La regla descartada reapareció después de guardar');
+ assert($('#rules .origin-external')&&$('#rules .origin-template'),'El color debe mantenerse hasta confirmar');
+ externalInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
+ saved.active=saved.staged;saved.staged=null;saved.external=null;
+ await reload();
+ assert(!$('#rules .origin-external, #rules .origin-template'),'El color persiste después de confirmar');
+ await action('tab','external');
+ assert($('.external-table')&&!$('.external-rule.origin-external, .external-rule.origin-template'),'El inventario vuelve al color normal tras confirmar');
+ saved.sync='drift';
+ await reload();
+ assert($('.status').classList.contains('amber')&&$('.banner.warning'),'La deriva se muestra como fallo');
  assert(!errors.length,errors.join('; '));
- document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar y grupos';
+ document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);
 """
 with tempfile.TemporaryDirectory(prefix="runfw-rule-editor-") as tmp:
     base = Path(tmp)
     (base / "app.js").write_text(app)
     (base / "checks.js").write_text(checks)
+    (base / "app.css").write_text((Path(__file__).resolve().parents[1] / "web/app.css").read_text())
     html = base / "index.html"
-    html.write_text('<!doctype html><main id="root"></main><dialog id="dialog"></dialog>'
+    html.write_text('<!doctype html><link rel="stylesheet" href="app.css"><main id="root"></main><dialog id="dialog"></dialog>'
                     '<div id="toast" hidden></div><pre id="result">PENDING</pre>'
                     '<script src="app.js"></script><script src="checks.js"></script>')
     if "firefox" in Path(browser).name:
@@ -199,4 +250,4 @@ new MutationObserver(()=>{
             capture_output=True, text=True, timeout=30)
         if result.returncode or '<pre id="result">PASS:' not in result.stdout:
             raise SystemExit(result.stdout + result.stderr)
-        print("PASS: crear, selectores, guardar, recargar, validar, editar y grupos")
+        print("PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial")

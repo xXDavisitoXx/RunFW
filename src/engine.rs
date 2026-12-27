@@ -1,6 +1,6 @@
 use crate::{
     Result, ensure, now,
-    policy::{Policy, delete_table},
+    policy::{DEFAULT_TABLE, Policy, delete_table},
     token,
 };
 use rusqlite::Connection;
@@ -48,6 +48,8 @@ impl Listen {
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 struct State {
+    #[serde(default)]
+    alternate_table: bool,
     version: u64,
     staged: Option<Policy>,
     active: Option<Policy>,
@@ -170,53 +172,141 @@ async fn nft(args: &[&str], data: Vec<u8>) -> Result<Value> {
     })
 }
 
-async fn current() -> Result<Option<Value>> {
-    let tables = nft(&["-j", "list", "tables"], vec![]).await?;
-    let present = tables["nftables"]
+const ALTERNATE_TABLE: &str = "runfw_managed";
+
+impl State {
+    fn table(&self) -> &'static str {
+        if self.alternate_table {
+            ALTERNATE_TABLE
+        } else {
+            DEFAULT_TABLE
+        }
+    }
+
+    fn first_apply(&self) -> bool {
+        self.active.is_none() && self.snapshot.is_none()
+    }
+
+    async fn target(&self) -> Result<&'static str> {
+        if self.first_apply() && self.pending.is_none() {
+            let tables = nft(&["-j", "list", "tables"], vec![]).await?;
+            return Ok(first_table(rows(&tables)?));
+        }
+        Ok(self.table())
+    }
+}
+
+fn rows(value: &Value) -> Result<&[Value]> {
+    value["nftables"]
         .as_array()
-        .ok_or("Respuesta nft inválida")?
-        .iter()
-        .any(|t| t["table"]["family"] == "inet" && t["table"]["name"] == "runfw");
-    if !present {
+        .map(Vec::as_slice)
+        .ok_or_else(|| "Respuesta nft inválida".into())
+}
+
+fn has_table(rows: &[Value], table: &str) -> bool {
+    rows.iter().any(|r| r["table"]["family"] == "inet" && r["table"]["name"] == table)
+}
+
+fn first_table(rows: &[Value]) -> &'static str {
+    if has_table(rows, DEFAULT_TABLE) {
+        ALTERNATE_TABLE
+    } else {
+        DEFAULT_TABLE
+    }
+}
+
+async fn current(table: &str) -> Result<Option<Value>> {
+    let tables = nft(&["-j", "list", "tables"], vec![]).await?;
+    if !has_table(rows(&tables)?, table) {
         return Ok(None);
     }
-    let mut list = nft(&["-s", "-j", "list", "table", "inet", "runfw"], vec![]).await?;
+    let mut list = nft(&["-s", "-j", "list", "table", "inet", table], vec![]).await?;
     let rows = list["nftables"]
         .as_array_mut()
         .ok_or("Respuesta nft inválida")?;
     rows.retain(|row| row.get("metainfo").is_none());
     ensure(
-        rows.first().is_some_and(|r| r["table"]["name"] == "runfw"),
+        rows.first().is_some_and(|r| r["table"]["name"] == table),
         "Tabla desconocida",
     )?;
     Ok(Some(list))
 }
 
-fn batch(next: &Option<Policy>, exists: bool, tag: &str) -> Result<Value> {
+fn ownership_chain(chain: &Value) -> bool {
+    if chain["family"] != "inet"
+        || !matches!(chain["table"].as_str(), Some(DEFAULT_TABLE | ALTERNATE_TABLE))
+        || !chain["hook"].is_null()
+    {
+        return false;
+    }
+    let Some(name) = chain["name"].as_str() else {
+        return false;
+    };
+    if let Some(version) = name.strip_prefix("runfw-restore-") {
+        return !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    name.strip_prefix("runfw-").is_some_and(|tag| {
+        tag.len() == 48 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+async fn discover(managed_table: Option<&str>, template: Option<&Policy>) -> Result<Value> {
+    let mut value = nft(&["-s", "-a", "-j", "list", "ruleset"], vec![]).await?;
+    let rows = value["nftables"]
+        .as_array_mut()
+        .ok_or("Respuesta nft inválida")?;
+    let runfw_tables: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let chain = row.get("chain")?;
+            ownership_chain(chain).then(|| chain["table"].as_str().unwrap_or_default().to_owned())
+        })
+        .collect();
+    rows.retain(|row| {
+        if row.get("metainfo").is_some() || ownership_chain(&row["chain"]) {
+            return false;
+        }
+        let Some(table) = managed_table else {
+            return true;
+        };
+        !row.as_object().into_iter().flatten().any(|(kind, data)| {
+            data["family"] == "inet"
+                && (data["table"] == table || (kind == "table" && data["name"] == table))
+        })
+    });
+    if let Some(template) = template {
+        value["candidates"] = json!(crate::policy::discovery::candidates(rows, template, ALTERNATE_TABLE));
+    }
+    value["runfw_tables"] = json!(runfw_tables);
+    Ok(value)
+}
+
+fn batch(table: &str, next: &Option<Policy>, exists: bool, tag: &str) -> Result<Value> {
     match next {
         Some(p) => {
-            let mut v = p.compile(exists)?;
+            let mut v = p.compile(table, exists)?;
             // An unhooked chain marks ownership even on nft builds without table comments.
             v["nftables"]
                 .as_array_mut()
                 .ok_or("Lote inválido")?
-                .push(json!({"add":{"chain":{"family":"inet","table":"runfw","name":tag}}}));
+                .push(json!({"add":{"chain":{"family":"inet","table":table,"name":tag}}}));
             Ok(v)
         }
-        None => Ok(json!({"nftables":if exists{vec![delete_table()]}else{vec![]}})),
+        None => Ok(json!({"nftables":if exists{vec![delete_table(table)]}else{vec![]}})),
     }
 }
 
 async fn install(
+    table: &str,
     next: &Option<Policy>,
     expected: &Option<Value>,
     tag: &str,
 ) -> Result<Option<Value>> {
-    let data = serde_json::to_vec(&batch(next, expected.is_some(), tag)?)?;
+    let data = serde_json::to_vec(&batch(table, next, expected.is_some(), tag)?)?;
     nft(&["-j", "-c", "-f", "-"], data.clone()).await?;
-    ensure(&current().await? == expected, "Cambios externos detectados")?;
+    ensure(&current(table).await? == expected, "Cambios externos detectados")?;
     nft(&["-j", "-f", "-"], data).await?;
-    let actual = current().await?;
+    let actual = current(table).await?;
     ensure(
         owned(&actual, next, tag),
         "No se ha podido verificar la tabla",
@@ -249,7 +339,11 @@ async fn recover(db: &mut Connection, boot: bool, force: bool) -> Result<()> {
         s.pending = None;
         return save(db, &mut s, "system", "rollback");
     }
-    let actual = current().await?;
+    if boot && s.pending.is_none() && s.first_apply() {
+        return Ok(());
+    }
+    let table = s.table();
+    let actual = current(table).await?;
     if actual != s.snapshot {
         let own_trial = s
             .pending
@@ -258,12 +352,12 @@ async fn recover(db: &mut Connection, boot: bool, force: bool) -> Result<()> {
         let recovery_tag = format!("runfw-restore-{}", s.version);
         if owned(&actual, &s.active, &recovery_tag) {
             s.snapshot = actual;
-        } else {
+        } else if own_trial || !s.first_apply() {
             ensure(
                 own_trial || (boot && actual.is_none()),
                 "Conflicto al recuperar la tabla. Revisión local necesaria",
             )?;
-            s.snapshot = install(&s.active, &actual, &recovery_tag).await?;
+            s.snapshot = install(table, &s.active, &actual, &recovery_tag).await?;
         }
     }
     if s.pending.take().is_some() || boot {
@@ -285,12 +379,18 @@ async fn start_trial(
     listen: Option<Listen>,
     install_policy: bool,
 ) -> Result<()> {
+    let table = if install_policy {
+        s.target().await?
+    } else {
+        s.table()
+    };
     if install_policy {
         ensure(
-            current().await? == s.snapshot,
+            current(table).await? == s.snapshot,
             "Cambios externos detectados",
         )?;
     }
+    s.alternate_table = table == ALTERNATE_TABLE;
     let tag = if install_policy {
         format!("runfw-{}", token())
     } else {
@@ -307,7 +407,7 @@ async fn start_trial(
     });
     if install_policy {
         save(db, s, &c.actor, "prepare")?;
-        let actual = match install(&next, &s.snapshot, &tag).await {
+        let actual = match install(table, &next, &s.snapshot, &tag).await {
             Ok(v) => v,
             Err(e) => {
                 recover(db, false, true).await?;
@@ -384,7 +484,7 @@ async fn listen_command(
     )?;
     if !trial.tag.is_empty() {
         ensure(
-            owned(&trial.snapshot, &trial.next, &trial.tag) && current().await? == trial.snapshot,
+            owned(&trial.snapshot, &trial.next, &trial.tag) && current(s.table()).await? == trial.snapshot,
             "Cambios externos detectados",
         )?;
     }
@@ -423,7 +523,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
             let listen = c.listen.ok_or("Falta la dirección de escucha")?;
             listen.validate()?;
             let policy = Policy::initial(listen.address(), listen.port);
-            policy.compile(false)?;
+            policy.compile(DEFAULT_TABLE, false)?;
             s.listen = Some(listen);
             s.staged = Some(policy);
             save(db, &mut s, &c.actor, &c.op)?;
@@ -438,11 +538,11 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
             .as_ref()
             .map_or_else(|| s.active.is_some(), |p| p.next.is_some())
         {
-            nft(&["-j", "list", "table", "inet", "runfw"], vec![]).await?
+            nft(&["-j", "list", "table", "inet", s.table()], vec![]).await?
         } else {
             Value::Null
         };
-        return Ok(json!({"tables":tables["nftables"],"table":table["nftables"]}));
+        return Ok(json!({"tables":tables["nftables"],"table":table["nftables"],"managed_table":(!table.is_null()).then(|| s.table())}));
     }
     if c.op == "history" {
         let mut q = db.prepare("SELECT ts,actor,event FROM audit ORDER BY id DESC LIMIT 100")?;
@@ -455,9 +555,45 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         })?;
         return Ok(json!(rows.collect::<rusqlite::Result<Vec<_>>>()?));
     }
+    if c.op == "external_policy" {
+        ensure(live, "Solo disponible con el motor conectado")?;
+        let managed = !s.first_apply() || s.pending.as_ref().is_some_and(|p| !p.tag.is_empty());
+        return discover(managed.then(|| s.table()), None).await;
+    }
     if c.op == "state" {
+        let mut table = s.table();
+        let mut external = None;
+        let mut discovery_detail = None;
+        let template = s.listen.as_ref().map(|l| Policy::initial(l.address(), l.port));
+        if live && s.first_apply()
+            && let Some(template) = &template
+        {
+            let trial_table = s.pending.as_ref()
+                .filter(|p| !p.tag.is_empty())
+                .map(|_| s.table());
+            match discover(trial_table, Some(template)).await {
+                Ok(discovery) => {
+                    if s.pending.is_none() {
+                        table = first_table(rows(&discovery)?);
+                    }
+                    external = Some(discovery);
+                }
+                Err(error) => discovery_detail = Some(error.to_string()),
+            }
+        }
         let (sync, counters, detail) = if live {
-            match current().await {
+            let actual = if external.is_none() && s.first_apply() && s.pending.is_none() {
+                match s.target().await {
+                    Ok(target) => {
+                        table = target;
+                        current(table).await
+                    }
+                    Err(error) => Err(error),
+                }
+            } else {
+                current(table).await
+            };
+            match actual {
                 Ok(actual)
                     if &actual
                         == s.pending
@@ -466,7 +602,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                             .unwrap_or(&s.snapshot) =>
                 {
                     let live_table = if actual.is_some() {
-                        nft(&["-j", "list", "table", "inet", "runfw"], vec![]).await.ok()
+                        nft(&["-j", "list", "table", "inet", table], vec![]).await.ok()
                     } else { None };
                     let counters = live_table.as_ref().map(|table| {
                         table["nftables"].as_array().into_iter().flatten().filter_map(|row| {
@@ -484,13 +620,41 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         } else {
             ("editor", serde_json::Map::new(), None)
         };
-        return Ok(
-            json!({"version":s.version,"active":s.active,"staged":s.staged,"previous":s.previous,
-            "can_revert":s.can_revert,"default_policy":s.listen.as_ref().map(|l|Policy::initial(l.address(),l.port)),"pending":s.pending.as_ref().filter(|p|p.listen.is_none()).map(|p|json!({"next":p.next,"until":p.until,"reverting":p.reverting})),"sync":sync,"sync_detail":detail,"counters":counters,"now":now()}),
-        );
+        let initial_import = external.is_some() && s.staged.is_some() && s.pending.is_none()
+            && !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM audit WHERE event IN ('update','discard'))",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+        let pending = s.pending.as_ref().filter(|p| p.listen.is_none()).map(|p| {
+            json!({"next":p.next,"until":p.until,"reverting":p.reverting})
+        });
+        return Ok(json!({
+            "version": s.version,
+            "active": s.active,
+            "staged": s.staged,
+            "previous": s.previous,
+            "can_revert": s.can_revert,
+            "default_policy": template,
+            "pending": pending,
+            "sync": sync,
+            "sync_detail": detail,
+            "managed_table": table,
+            "external": external,
+            "initial_import": initial_import,
+            "discovery_detail": discovery_detail,
+            "counters": counters,
+            "now": now()
+        }));
     }
     if c.op == "preview" {
-        return sync_web_rule(&s, c.policy.ok_or("Falta política")?).compile(s.active.is_some());
+        let table = if live {
+            s.target().await.unwrap_or_else(|_| s.table())
+        } else {
+            s.table()
+        };
+        return sync_web_rule(&s, c.policy.ok_or("Falta política")?)
+            .compile(table, s.snapshot.is_some());
     }
     ensure(
         c.version == s.version,
@@ -518,7 +682,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         )?;
         ensure(
             owned(&trial.snapshot, &trial.next, &trial.tag)
-                && current().await? == trial.snapshot
+                && current(s.table()).await? == trial.snapshot
                 && now() < trial.until,
             "Estado cambiado o plazo vencido",
         )?;
@@ -527,7 +691,8 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         match c.op.as_str() {
             "update" => {
                 let p = sync_web_rule(&s, c.policy.ok_or("Falta la política")?);
-                let data = serde_json::to_vec(&p.compile(s.active.is_some())?)?;
+                let table = if live { s.target().await? } else { s.table() };
+                let data = serde_json::to_vec(&p.compile(table, s.snapshot.is_some())?)?;
                 if live {
                     nft(&["-j", "-c", "-f", "-"], data).await?;
                 }
@@ -729,7 +894,7 @@ mod tests {
             std::fs::read_link("/proc/self/ns/net").unwrap().as_os_str(),
             parent
         );
-        assert!(current().await.unwrap().is_none());
+        assert!(current(DEFAULT_TABLE).await.unwrap().is_none());
         let listen = |port| {
             Some(Listen {
                 ip: "*".into(),
@@ -744,7 +909,7 @@ mod tests {
         let seeded = load(&initial).unwrap();
         assert_eq!(seeded.version, 1);
         assert_eq!(seeded.staged, Some(Policy::initial(None, 8443)));
-        assert!(current().await.unwrap().is_none());
+        assert!(current(DEFAULT_TABLE).await.unwrap().is_none());
         dispatch(&mut initial, cmd("apply", seeded.version), true)
             .await
             .unwrap();
@@ -756,7 +921,7 @@ mod tests {
         dispatch(&mut initial, change.clone(), true).await.unwrap();
         let trial = load(&initial).unwrap().pending.unwrap();
         assert_eq!(trial.next, Some(Policy::initial(None, 9443)));
-        assert_eq!(current().await.unwrap(), trial.snapshot);
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), trial.snapshot);
         let snapshot = trial.snapshot.unwrap();
         let web_rule = snapshot["nftables"]
             .as_array()
@@ -779,7 +944,7 @@ mod tests {
             .unwrap();
         let restored = load(&initial).unwrap();
         assert_eq!(restored.active, Some(Policy::initial(None, 8443)));
-        assert_eq!(current().await.unwrap(), restored.snapshot);
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), restored.snapshot);
         change.listen = Some(Listen {
             ip: "192.0.2.10".into(),
             port: 9443,
@@ -794,7 +959,7 @@ mod tests {
         );
         assert_eq!(confirmed.listen, change.listen);
         assert!(confirmed.pending.is_none());
-        assert_eq!(current().await.unwrap(), confirmed.snapshot);
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), confirmed.snapshot);
         nft(&["delete", "table", "inet", "runfw"], vec![])
             .await
             .unwrap();
@@ -816,6 +981,7 @@ mod tests {
         setup.listen = listen(8443);
         dispatch(&mut db, setup, true).await.unwrap();
         invoke!("update");
+        let staged = load(&db).unwrap().staged;
         invoke!("apply");
         assert_eq!(invoke!("state")["sync"], "ok");
         let monitor = invoke!("monitor");
@@ -830,7 +996,7 @@ mod tests {
         let v = load(&db).unwrap().version;
         assert!(dispatch(&mut db, cmd("confirm", v), true).await.is_err());
         invoke!("confirm");
-        assert_eq!(load(&db).unwrap().active, Some(sample()));
+        assert_eq!(load(&db).unwrap().active, staged);
         invoke!("update");
         invoke!("apply");
         let mut state = load(&db).unwrap();
@@ -871,5 +1037,67 @@ mod tests {
                 .iter()
                 .any(|row| row["table"]["name"] == "other")
         );
+
+        // A fresh database can review and apply alongside a foreign table
+        // using the original name, even if it already contains RunFW rules.
+        let original = current(DEFAULT_TABLE).await.unwrap();
+        nft(&["add", "table", "ip", "legacy"], vec![]).await.unwrap();
+        nft(&["add", "chain", "ip", "legacy", "input",
+            "{ type filter hook input priority 0; policy accept; }"], vec![]).await.unwrap();
+        nft(&["add", "rule", "ip", "legacy", "input", "tcp", "dport", "22", "counter", "accept"],
+            vec![]).await.unwrap();
+        let mut fresh = open(Path::new(":memory:")).unwrap();
+        recover(&mut fresh, true, false).await.unwrap();
+        let mut setup = cmd("initial_policy", 0);
+        setup.listen = listen(8443);
+        dispatch(&mut fresh, setup, true).await.unwrap();
+        let status = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
+        assert_eq!(status["sync"], "ok");
+        assert_eq!(status["managed_table"], ALTERNATE_TABLE);
+        assert_eq!(status["initial_import"], true);
+        let discovery = &status["external"];
+        assert!(has_table(rows(discovery).unwrap(), DEFAULT_TABLE));
+        assert_eq!(discovery["runfw_tables"], json!([DEFAULT_TABLE]));
+
+        let native_rules = rows(discovery).unwrap();
+        assert!(!native_rules.iter().any(|row| ownership_chain(&row["chain"])));
+        assert!(native_rules.iter().any(|row| row["chain"]["name"] == "external"));
+        let ssh_index = native_rules.iter().position(|row| row["rule"]["table"] == "legacy").unwrap();
+        let mut update = cmd("update", load(&fresh).unwrap().version);
+        let mut draft = load(&fresh).unwrap().staged.unwrap();
+        let ssh = discovery["candidates"][ssh_index.to_string()].clone();
+        assert_eq!(ssh["family"], "ip");
+        assert_eq!(ssh["service"]["value"], "22");
+        draft.rules.insert(0, serde_json::from_value(ssh).unwrap());
+        update.policy = Some(draft.clone());
+        dispatch(&mut fresh, update, true).await.unwrap();
+        let saved = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
+        assert_eq!(saved["initial_import"], false);
+
+        let mut apply = cmd("apply", load(&fresh).unwrap().version);
+        dispatch(&mut fresh, apply.clone(), true).await.unwrap();
+        assert!(current(ALTERNATE_TABLE).await.unwrap().is_some());
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
+        let cancel = cmd("cancel", load(&fresh).unwrap().version);
+        dispatch(&mut fresh, cancel, true).await.unwrap();
+        assert!(current(ALTERNATE_TABLE).await.unwrap().is_none());
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
+
+        apply.version = load(&fresh).unwrap().version;
+        dispatch(&mut fresh, apply, true).await.unwrap();
+        let mut confirm = cmd("confirm", load(&fresh).unwrap().version);
+        confirm.peer = "b".into();
+        dispatch(&mut fresh, confirm, true).await.unwrap();
+        let confirmed = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
+        assert!(confirmed["external"].is_null());
+        let inventory = dispatch(&mut fresh, cmd("external_policy", 0), true).await.unwrap();
+        assert!(has_table(rows(&inventory).unwrap(), DEFAULT_TABLE));
+        assert!(!has_table(rows(&inventory).unwrap(), ALTERNATE_TABLE));
+        assert_eq!(confirmed["active"], json!(draft));
+        assert_eq!(confirmed["managed_table"], ALTERNATE_TABLE);
+        nft(&["delete", "table", "inet", ALTERNATE_TABLE], vec![]).await.unwrap();
+        recover(&mut fresh, true, false).await.unwrap();
+        assert!(current(ALTERNATE_TABLE).await.unwrap().is_some());
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
     }
 }

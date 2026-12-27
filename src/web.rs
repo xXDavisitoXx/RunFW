@@ -339,7 +339,7 @@ async fn request(
                 crate::journal::logs().await?
             }
         }
-        "monitor" | "state" | "preview" | "update" | "discard" | "apply" | "revert" | "confirm"
+        "monitor" | "state" | "external_policy" | "preview" | "update" | "discard" | "apply" | "revert" | "confirm"
         | "cancel" | "history" => {
             let _lock = app.serial.lock().await;
             let is_install = matches!(op, "apply" | "revert");

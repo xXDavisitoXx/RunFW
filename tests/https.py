@@ -65,9 +65,10 @@ with tempfile.TemporaryDirectory() as tmp:
         state = call("state")
         assert state["sync"] == "editor" and state["active"] is None
         policy = state["staged"]
-        assert policy["drop_by_default"] == ["input", "forward", "output"]
-        assert policy["rules"][0]["name"] == "RunFW Web Acces Rule"
-        assert policy["rules"][0]["service"] == {"kind": "tcp", "value": str(port)}
+        assert policy["drop_by_default"] == ["input", "forward"]
+        assert state["external"] is None
+        web_rule = next(rule for rule in policy["rules"] if rule["id"] == "runfw-web-access")
+        assert web_rule["service"] == {"kind": "tcp", "value": str(port)}
         policy["objects"].append({"id":"a","kind":"address","value":"192.0.2.0/24",
                                   "name":"Test","comment":""})
         call("update", version=state["version"], policy=policy)
@@ -95,7 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
         port = new_port
         time.sleep(1)
         call("confirm_listen")
-        policy["rules"][0]["service"]["value"] = str(new_port)
+        web_rule["service"]["value"] = str(new_port)
         assert call("state")["staged"] == policy
         version = call("state")["version"]
         call("logout")
@@ -146,7 +147,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not call("me")["setup"]
         call("login", name="admin", password=password)
         csrf = call("me")["user"]["csrf"]
-        assert call("state")["staged"]["rules"][0]["name"] == "RunFW Web Acces Rule"
+        assert any(rule["id"] == "runfw-web-access" for rule in call("state")["staged"]["rules"])
     finally:
         proc.terminate()
         proc.wait()
