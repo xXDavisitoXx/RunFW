@@ -90,3 +90,5 @@ tr[data-row],summary{cursor:pointer}tr[data-row].draggable{cursor:pointer}tr[dat
 @media(max-width:600px){.rule-grid{grid-template-columns:1fr}.service-field{grid-column:auto;grid-template-columns:minmax(0,2fr) minmax(90px,1fr) 30px;gap:7px}}
 
 .group-members{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:7px;margin:8px 0}.group-members>label{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}.group-members small{display:block;color:var(--muted);overflow-wrap:anywhere}
+
+.operand-selections{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.operand-selections button{white-space:normal;text-align:left;padding:4px 8px;background:var(--soft)}

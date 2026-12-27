@@ -60,6 +60,7 @@ pub struct Rule {
 #[serde(untagged, deny_unknown_fields)]
 enum Operand {
     Reference(String),
+    Multiple(Vec<Operand>),
     Inline { kind: String, value: String },
 }
 
@@ -382,14 +383,14 @@ impl Policy {
             ensure(
                 matches!(
                     o.icon.as_str(),
-                    "" | "monitor" | "network" | "service" | "objects" | "shield"
+                    "" | "monitor" | "network" | "service" | "objects" | "shield" | "laptop" | "mobile" | "printer" | "router" | "wifi" | "camera" | "database" | "cloud"
                 ),
                 "Icono de objeto desconocido",
             )?;
             ensure(
                 matches!(
                     o.color.as_str(),
-                    "" | "blue" | "green" | "amber" | "red" | "purple"
+                    "" | "blue" | "green" | "amber" | "red" | "purple" | "cyan" | "teal" | "lime" | "orange" | "pink" | "indigo" | "slate"
                 ),
                 "Color de objeto desconocido",
             )?;
@@ -479,6 +480,27 @@ impl Policy {
                         continue;
                     }
                     Operand::Reference(id) => objects.get(id).ok_or("Objeto en uso inexistente")?,
+                    Operand::Multiple(items) => {
+                        ensure(field != "dport" && !items.is_empty() && items.len() <= 128, "Selecciona entre 1 y 128 objetos de origen o destino")?;
+                        let mut selected_family = None;
+                        let mut values = vec![];
+                        for item in items {
+                            let (proto, value) = match item {
+                                Operand::Reference(id) => objects.get(id).cloned().ok_or("Objeto inexistente")?,
+                                Operand::Inline { kind, value } => compile_value(kind, value)?,
+                                _ => return Err("Selección anidada inválida".into()),
+                            };
+                            ensure(matches!(proto, "ip" | "ip6"), "Selecciona direcciones o grupos IP con miembros")?;
+                            ensure(*selected_family.get_or_insert(proto) == proto, "Separa IPv4 e IPv6 en reglas distintas")?;
+                            let entries = value.get("set").and_then(Value::as_array).cloned().unwrap_or_else(|| vec![value]);
+                            for entry in entries {
+                                if !values.contains(&entry) { values.push(entry); }
+                                ensure(values.len() <= 4096, "Selección demasiado grande")?;
+                            }
+                        }
+                        inline = (selected_family.unwrap(), json!({"set":values}));
+                        &inline
+                    }
                     Operand::Inline { kind, value } => {
                         inline = compile_value(kind, value).map_err(|error| {
                             let label = match field {
@@ -635,8 +657,8 @@ mod tests {
         assert_eq!(serde_json::to_value(&original).unwrap(), legacy);
 
         let mut customized = legacy;
-        customized["objects"][0]["icon"] = json!("monitor");
-        customized["objects"][0]["color"] = json!("purple");
+        customized["objects"][0]["icon"] = json!("router");
+        customized["objects"][0]["color"] = json!("cyan");
         let policy: Policy = serde_json::from_value(customized.clone()).unwrap();
         assert_eq!(serde_json::to_value(&policy).unwrap(), customized);
         assert_eq!(
@@ -713,6 +735,19 @@ mod tests {
         let mut rule = Rule::allow("r", "Regla", "input");
         rule.src = Operand::Reference("g".into());
         policy.rules.push(rule);
+        assert!(policy.compile(false).is_err());
+    }
+
+    #[test]
+    fn multiple_addresses_and_groups_are_unioned() {
+        let mut policy = grouped_policy();
+        policy.rules[0].src = Operand::Multiple(vec![Operand::Reference("hosts".into()), Operand::Reference("sources".into())]);
+        policy.rules[0].dst = Operand::Multiple(vec![Operand::Reference("network".into()), Operand::Inline {kind:"address".into(),value:"203.0.113.1".into()}]);
+        let saved = serde_json::to_value(&policy).unwrap();
+        let restored: Policy = serde_json::from_value(saved).unwrap();
+        let compiled = restored.compile(false).unwrap();
+        assert_eq!(compiled["nftables"][6]["add"]["rule"]["expr"][0]["match"]["right"]["set"].as_array().unwrap().len(),3);
+        policy.rules[0].src = Operand::Multiple(vec![Operand::Reference("web".into())]);
         assert!(policy.compile(false).is_err());
     }
 

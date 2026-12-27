@@ -109,6 +109,7 @@ function canApply(){return ['admin','operator'].includes(user.role)}
 function changed(){dirty=JSON.stringify(draft)!==JSON.stringify(state.staged||state.active||blank());render()}
 const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 function operandText(operand){
+ if(Array.isArray(operand))return operand.map(operandText).join(', ');
  if(typeof operand==='string')return draft.objects.find(o=>o.id===operand)?.name||'';
  if(!operand)return '';
  if(operand.kind==='protocol')return protocolLabels[operand.value]||operand.value.toUpperCase();
@@ -128,7 +129,7 @@ function uses(o){
   for(const group of draft.objects)if(group.members?.some(id=>related.has(id)))related.add(group.id);
  }while(related.size!==count);
  return [...draft.objects.filter(group=>group.id!==o.id&&group.members?.includes(o.id)),
-  ...draft.rules.filter(rule=>[rule.src,rule.dst,rule.service].some(id=>related.has(id)))];
+  ...draft.rules.filter(rule=>[rule.src,rule.dst,rule.service].flat().some(id=>related.has(id)))];
 }
 function render(){
  const sync=state?.sync||'error';
@@ -195,8 +196,8 @@ function editObject(i){
  ],isGroup(item)?item.kind:isPortService(item)?'service':'address')+
  `<div id="objectProtocol">${select('protocol','Protocolo',[...portProtocols,['tcp-udp','TCP y UDP']],item.kind||'tcp')}</div>`+
  `<div class="wide" id="objectValue"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
- `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar miembros…')}<div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small></span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
- `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos…')}<div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}</span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
+ `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar por nombre o dirección…')}<small id=memberSearchStatus role=status></small><div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small></span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
+ `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos…')}<small id=parentSearchStatus role=status></small><div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
  `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
  select('color','Color del icono',objectColors,item.color||'');
  const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
@@ -226,13 +227,26 @@ function editObject(i){
  function updateIcon(){
   $('#objectIconPreview').innerHTML=objectIcon({kind:type.value,icon:shape.value,color:color.value});
  }
- function filterMembers(){
-  const query=dlg.querySelector('[data-filter=groupMembers]').value.toLowerCase();
-  for(const row of dlg.querySelectorAll('[data-member-kind]')){
-   const compatible=row.dataset.memberKind===type.value;
-   row.hidden=!compatible||!row.textContent.toLowerCase().includes(query);
-   row.querySelector('input').disabled=!compatible||!edit();
+ const normalizeSearch=text=>String(text).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+ function filterChoices(selector,input,status,compatible){
+  const query=normalizeSearch(input.value);
+  let available=0,visible=0;
+  for(const row of dlg.querySelectorAll(selector)){
+   const allowed=compatible(row);
+   const checkbox=row.querySelector('input');
+   checkbox.disabled=!allowed||!edit();
+   row.hidden=!allowed||!normalizeSearch(row.textContent).includes(query);
+   if(allowed)available++;
+   if(!row.hidden)visible++;
   }
+  status.textContent=!available?'No hay elementos compatibles. Puedes crearlos después.':!visible?'Sin coincidencias.':'';
+ }
+ function filterMembers(){
+  filterChoices('[data-member-kind]',dlg.querySelector('[data-filter=groupMembers], [data-object-search=groupMembers]'),$('#memberSearchStatus'),row=>row.dataset.memberKind===type.value);
+ }
+ function filterParents(){
+  const kind=type.value==='service'||type.value==='service-group'?'service-group':'address-group';
+  filterChoices('[data-parent-kind]',dlg.querySelector('[data-filter=assignGroupList], [data-object-search=assignGroupList]'),$('#parentSearchStatus'),row=>row.dataset.parentKind===kind);
  }
  function updateObjectType(){
   const service=type.value==='service',group=type.value.endsWith('-group');protocol.hidden=!service;
@@ -241,20 +255,18 @@ function editObject(i){
   $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
   $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080).':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
   value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
-  for(const row of dlg.querySelectorAll('[data-parent-kind]')){
-   const compatible=row.dataset.parentKind===(service||type.value==='service-group'?'service-group':'address-group');
-   row.hidden=!compatible;
-   row.querySelector('input').disabled=!compatible||!edit();
-  }
+  filterParents();
   filterMembers();updateIcon();
  }
  shape.onchange=color.onchange=updateIcon;
- dlg.querySelector('[data-filter=groupMembers]').oninput=event=>{event.stopPropagation();filterMembers()};
- dlg.querySelector('[data-filter=assignGroupList]').oninput=event=>{
-  event.stopPropagation();
-  const query=event.target.value.toLowerCase();
-  for(const row of dlg.querySelectorAll('[data-parent-kind]'))row.hidden=row.querySelector('input').disabled||!row.textContent.toLowerCase().includes(query);
- };
+ for(const [key,filter] of [['groupMembers',filterMembers],['assignGroupList',filterParents]]){
+  const searchInput=dlg.querySelector(`[data-filter=${key}]`);
+  searchInput.removeAttribute('data-filter');
+  searchInput.addEventListener('input',filter);
+  searchInput.addEventListener('search',filter);
+  searchInput.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault()});
+  searchInput.dataset.objectSearch=key;
+ }
  type.onchange=updateObjectType;updateObjectType();
  if(!edit())dlg.querySelectorAll('input,select,textarea').forEach(field=>field.disabled=true);
 }
@@ -270,6 +282,7 @@ function operandField(name,label,operand,editable){
    ${service?'':`<button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
     aria-label="Elegir ${label.toLowerCase()} en Explorer" title="Elegir en Explorer">${icon('plus')}</button>`}
   </div>
+  ${!service?`<div class="operand-selections" data-selections="${name}"></div>`:''}
   <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
   <div class="object-picker panel" id="picker-${name}" hidden>
    <div class="picker-heading"><strong>Explorer</strong><input type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
@@ -285,6 +298,7 @@ function operandField(name,label,operand,editable){
  return field;
 }
 function readOperand(field){
+ if(field.dataset.multiple)return JSON.parse(field.dataset.multiple);
  if(field.dataset.reference)return field.dataset.reference;
  const value=field.value.trim();
  if(!value||['any','none'].includes(value.toLowerCase()))return '';
@@ -362,7 +376,20 @@ function editRule(i){
   const field=form.elements[group.dataset.operand],toggle=group.querySelector('[data-picker]');
   const picker=group.querySelector('.object-picker'),search=picker.querySelector('input');
   const results=picker.querySelector('.picker-results'),message=picker.querySelector('.picker-empty');
-  field.oninput=()=>{field.dataset.reference=''};
+  let selections=field.name!=='service'?(Array.isArray(item[field.name])?[...item[field.name]]:item[field.name]?[item[field.name]]:[]):[];
+  const chips=group.querySelector('[data-selections]');
+  function showSelections(){
+   if(!chips)return;
+   field.dataset.multiple=selections.length?JSON.stringify(selections):'';
+   field.dataset.reference='';field.value='';
+   chips.innerHTML=selections.map((value,index)=>`<button type="button" data-remove-selection="${index}" aria-label="Quitar ${esc(operandText(value))}">${esc(operandText(value))} ×</button>`).join('');
+  }
+  if(Array.isArray(item[field.name]))showSelections();
+  if(chips)chips.onclick=e=>{
+   const button=e.target.closest('[data-remove-selection]');
+   if(button&&editable){selections.splice(Number(button.dataset.removeSelection),1);showSelections();}
+  };
+  field.oninput=()=>{field.dataset.reference='';if(chips){selections=[];field.dataset.multiple='';chips.innerHTML='';}};
   function filterObjects(){
    const query=search.value.trim().toLowerCase();
    for(const option of results.children)option.hidden=!option.textContent.toLowerCase().includes(query);
@@ -385,6 +412,10 @@ function editRule(i){
   results.onclick=e=>{
    const option=e.target.closest('button');
    if(!option)return;
+   if(chips){
+    if(!selections.includes(option.dataset.reference))selections.push(option.dataset.reference);
+    showSelections();search.focus();return;
+   }
    field.dataset.reference=option.dataset.reference;
    field.value=operandText(field.dataset.reference);
    if(field.name==='service'){
