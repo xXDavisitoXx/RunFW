@@ -1,0 +1,7 @@
+[Unit]
+Description=RunFW firewall services
+Wants=runfw-engine.service runfw-web.service runfw-journal.service
+After=runfw-engine.service runfw-web.service runfw-journal.service
+
+[Install]
+WantedBy=multi-user.target

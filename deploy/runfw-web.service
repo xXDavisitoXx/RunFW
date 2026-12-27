@@ -1,9 +1,11 @@
 [Unit]
 Description=RunFW HTTPS management console
+PartOf=runfw.target
 Wants=runfw-engine.service runfw-journal.service network-online.target
 After=runfw-engine.service runfw-journal.service network-online.target
 
 [Service]
+Type=exec
 User=runfw-web
 Group=runfw
 SupplementaryGroups=runfw-journal
@@ -30,4 +32,4 @@ LimitNOFILE=1024
 UMask=0077
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=runfw.target

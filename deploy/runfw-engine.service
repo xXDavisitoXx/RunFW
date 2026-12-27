@@ -1,9 +1,11 @@
 [Unit]
 Description=RunFW policy engine
+PartOf=runfw.target
 Requires=runfw-restore.service
 After=runfw-restore.service
 
 [Service]
+Type=exec
 User=runfw-engine
 Group=runfw
 StateDirectory=runfw-engine
@@ -30,4 +32,4 @@ LockPersonality=yes
 UMask=0077
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=runfw.target

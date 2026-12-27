@@ -1,7 +1,9 @@
 [Unit]
 Description=Read RunFW kernel events
+PartOf=runfw.target
 
 [Service]
+Type=exec
 User=runfw-journal
 Group=runfw-journal
 SupplementaryGroups=systemd-journal

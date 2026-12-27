@@ -2,57 +2,112 @@
 
 ## Requisitos
 
-- Linux con systemd activo y el paquete `nftables` instalado.
-- Rust con Cargo y un compilador C.
-- Acceso a `sudo` para instalar el binario, configurar el grupo de acceso y habilitar el motor.
+- Linux con systemd activo, `nftables`, `/usr/bin/journalctl` y el grupo `systemd-journal`.
+- Rust con Cargo y un compilador C (`cc`).
+- `sudo` instalado y tu usuario autorizado para usarlo. Instalar el paquete sudo no concede esa autorización: debe hacerlo un administrador.
+- Herramientas de administración de usuarios y grupos (`useradd`, `groupadd`, `getent`, `nologin`).
 
 ## Instalar y arrancar
 
-El archivo [deploy/start-local.sh](deploy/start-local.sh) contiene las instrucciones del instalador. Puedes abrirlo como texto antes de ejecutarlo. En el comando de abajo, `sh` es el intérprete de comandos que lee y ejecuta ese archivo. La instalación no requiere Python.
-
-Al ejecutar el archivo se compila RunFW, se solicita `sudo` para instalar el binario y las unidades de systemd, se añade tu usuario al grupo `runfw` y se abre la consola. El motor queda habilitado para arrancar con el equipo.
-
-Si tienes RunFW abierto con `cargo run`, detén esa instancia con `Ctrl+C`. Desde la raíz del repositorio, ejecuta con tu usuario habitual:
+Detén cualquier instancia anterior de RunFW que estés ejecutando en la terminal con `Ctrl+C`. Desde la raíz del repositorio, ejecuta con tu usuario habitual:
 
 ```sh
 sh deploy/start-local.sh
 ```
 
-La compilación puede descargar las dependencias de Cargo en el primer arranque.
+También puedes ejecutar `sh start-local.sh` desde `deploy`. Puedes revisar los scripts [start-local.sh](deploy/start-local.sh) e [install-system.sh](deploy/install-system.sh) antes de ejecutarlos. La instalación no requiere Python.
 
-Abre [https://127.0.0.1:8443](https://127.0.0.1:8443). Si usas el certificado autofirmado, comprueba su huella SHA-256 con la que aparece en la terminal. En la primera instalación, usa el código temporal de la terminal para dar de alta al administrador. Si ya tenías una cuenta en ese repositorio, inicia sesión con ella.
+El script comprueba los requisitos y solicita sudo antes de compilar, para detectar pronto la falta de autorización. Compila con `cargo build --locked --release` como tu usuario habitual; la primera compilación puede descargar dependencias. Después instala el binario, configura las cuentas y unidades de systemd y arranca los servicios. Espera a que la web confirme la escucha HTTPS y muestra en la terminal el token para la configuración inicial, si todavía no hay administrador. Puedes repetir el mismo comando para instalar una versión nueva: conserva los datos de `/var/lib/runfw-*` y reinicia los tres procesos.
 
-La consola escucha inicialmente en todas las interfaces. Puedes limitar la dirección de gestión desde **Ajustes**. Consulta los detalles de HTTPS en el [README](README.md#https-y-acceso-inicial).
+Si vienes del arranque local anterior, consulta [cómo trasladar la cuenta y el certificado](#trasladar-la-consola-local-anterior). El instalador avisa si encuentra `.runfw/web.db`, pero no lo copia automáticamente.
 
-## Qué hace el script
-
-1. Comprueba que se ejecuta con un usuario habitual, que systemd está disponible y que `nft` existe en una de las rutas que reconoce RunFW.
-2. Se sitúa en la raíz del repositorio y compila la versión de lanzamiento con `cargo build --locked --release`. El binario queda en `target/release/runfw`.
-3. Solicita acceso mediante `sudo`. Si hace falta, crea el grupo de sistema `runfw` y la cuenta de servicio `runfw-engine`, sin inicio de sesión interactivo. Añade tu usuario al grupo `runfw` para que la consola pueda acceder al socket del motor.
-4. Instala el binario en `/usr/local/bin/runfw` y copia `runfw-engine.service` y `runfw-restore.service` a `/etc/systemd/system/`. El motor obtiene el permiso `CAP_NET_ADMIN` de su unidad de systemd para administrar nftables.
-5. Recarga systemd y reinicia el motor. La unidad de restauración comprueba la política guardada cuando se activa. Si el arranque falla, el script muestra el estado de las dos unidades y se detiene. Si arranca, habilita el motor para los próximos arranques del sistema.
-6. Abre la consola en la terminal con tu usuario y el grupo `runfw` mediante `sg`. La consola se conecta al motor a través de `/run/runfw/engine.sock`.
-
-## Volver a abrir la consola
-
-El motor sigue activo al cerrar la consola y arranca con el sistema. Para volver a abrir la consola, ejecuta desde el mismo repositorio:
+Abre [https://127.0.0.1:8443](https://127.0.0.1:8443). Consulta la huella SHA-256 del certificado y la dirección de escucha:
 
 ```sh
-sg runfw -c '/usr/local/bin/runfw web'
+sudo journalctl -u runfw-web.service -b -n 30 --no-pager
 ```
 
-La consola conserva la cuenta y el certificado en `.runfw`. El motor guarda la política en `/var/lib/runfw-engine` y administra la tabla `inet runfw`. Si otro motor ya administra esa tabla, revisa su configuración antes de cambiar de instalación. Las políticas del editor local se guardan en `.runfw/editor.db` y requieren trasladarse manualmente.
+Si usas el certificado autofirmado, compara la huella con la que muestra el navegador antes de introducir credenciales. Para crear el primer administrador, usa el token que muestra el instalador al terminar. Si necesitas consultarlo de nuevo:
+
+```sh
+sudo cat /var/lib/runfw-web/activation
+```
+
+El código caduca a los 15 minutos. Si caduca antes del alta, ejecuta `sudo systemctl restart runfw-web.service` y vuelve a consultarlo. Después del alta, inicia sesión con la cuenta creada; ya no necesitas código.
+
+Los procesos siguen activos al cerrar la terminal. La consola escucha inicialmente en todas las interfaces; configura el acceso de gestión y limita la escucha desde **Ajustes**. Consulta los detalles de HTTPS en el [README](README.md#https-y-acceso-inicial).
+
+## Cuentas y permisos
+
+| Servicio | Usuario:grupo | Permisos adicionales |
+| --- | --- | --- |
+| Motor | `runfw-engine:runfw` | `CAP_NET_ADMIN` para nftables |
+| Web | `runfw-web:runfw` | Grupo suplementario `runfw-journal` para el socket de logs |
+| Lector de logs | `runfw-journal:runfw-journal` | Grupo suplementario `systemd-journal` |
+
+Las tres cuentas son de sistema, sin contraseña de acceso ni shell interactivo. Si ya existen, el instalador comprueba el grupo principal y que no tengan shell de login ni UID 0. No modifica silenciosamente una cuenta incompatible.
+
+Systemd concede la capacidad del motor y los grupos suplementarios al arrancar cada proceso. La web administra el firewall mediante `/run/runfw/engine.sock` y consulta los eventos filtrados de RunFW mediante `/run/runfw-journal/reader.sock`. El usuario que instala no se añade a esos grupos y los procesos no ejecutan sudo durante su funcionamiento.
+
+El instalador copia el binario a `/usr/local/bin/runfw` y las unidades a `/etc/systemd/system/`, con propietario root. Habilita `runfw.target` y `runfw-restore.service` para el arranque. La unidad de restauración usa la cuenta del motor y recupera la política confirmada antes de la red. Un fallo de restauración no impide por sí solo que Linux levante interfaces.
+
+## Gestionar los servicios
+
+Para reiniciar, parar o arrancar los tres procesos juntos:
+
+```sh
+sudo systemctl restart runfw.target
+sudo systemctl stop runfw.target
+sudo systemctl start runfw.target
+```
+
+Ejecuta la operación que necesites. También puedes reiniciar solo la web sin reiniciar el motor:
+
+```sh
+sudo systemctl restart runfw-web.service
+```
+
+`runfw-restore.service` es una tarea de arranque, no un cuarto proceso permanente. Queda fuera del reinicio del target. Parar los servicios deja las reglas del kernel activas.
+
+Para desactivar el arranque automático, deshabilita el target y la restauración. Si tenías unidades habilitadas individualmente con una instalación anterior, deshabilítalas también.
+
+## Trasladar la consola local anterior
+
+La consola instalada usa `/var/lib/runfw-web`, no `.runfw`. El motor conserva su política en `/var/lib/runfw-engine`. No copies `editor.db` sobre la base del motor: el editor usa políticas independientes.
+
+Para conservar la cuenta, los ajustes de la web y el certificado de una consola local anterior, cierra primero esa instancia limpiamente. Tras instalar los servicios, detén la nueva web y guarda una copia de su directorio. Desde la raíz del repositorio, si existen `.runfw/web.db` y `.runfw/https.pem`, ejecuta:
+
+```sh
+sudo systemctl stop runfw-web.service
+sudo cp -a /var/lib/runfw-web /var/lib/runfw-web.backup
+sudo install -o runfw-web -g runfw -m 0600 .runfw/web.db .runfw/https.pem /var/lib/runfw-web/
+sudo systemctl start runfw-web.service
+```
+
+Elige otro nombre para la copia si `/var/lib/runfw-web.backup` ya existe. No copies una base SQLite mientras la instancia anterior siga abierta. Conserva `.runfw` como respaldo. Después del traslado, usa tus credenciales anteriores y la dirección de escucha guardada.
+
+El instalador anterior podía añadir tu usuario al grupo `runfw`. La instalación como servicios ya no necesita esa pertenencia. Si solo la usabas para la consola local, puedes retirarla con `sudo gpasswd -d "$USER" runfw` y cerrar y abrir sesión para renovar los grupos.
+
+## Instalación por un administrador sin sudo
+
+Si tu usuario no está autorizado para sudo, puedes compilar sin privilegios:
+
+```sh
+cargo build --locked --release
+```
+
+Después, un administrador puede entrar en una sesión root, situarse en este repositorio y ejecutar `sh deploy/install-system.sh`. Ese paso utiliza el binario ya compilado y no ejecuta Cargo como root.
 
 ## Comprobar la conexión
 
 - **Sincronizado** indica que el motor puede consultar nftables y que el estado de la tabla coincide con el de RunFW.
-- **Editor local · sin aplicar** aparece al iniciar con `cargo run` sin argumentos. Cierra el editor y abre la consola con el comando anterior.
+- **Editor local · sin aplicar** aparece al iniciar con `cargo run` sin argumentos. Cierra el editor y abre la consola instalada en el navegador.
 - **Motor no disponible** indica que la consola no pudo consultar el motor o que el motor no pudo leer nftables. Comprueba los servicios y sus registros:
 
   ```sh
-  sudo systemctl status runfw-engine.service runfw-restore.service --no-pager
-  sudo journalctl -u runfw-engine.service -u runfw-restore.service -b -n 50 --no-pager
+  sudo systemctl status runfw.target runfw-engine.service runfw-restore.service runfw-web.service runfw-journal.service --no-pager
+  sudo journalctl -u runfw-engine.service -u runfw-restore.service -u runfw-web.service -u runfw-journal.service -b -n 80 --no-pager
   sudo nft -j list tables
   ```
 
-Conectar la consola permite consultar el estado del firewall. Para instalar una política nueva, revisa los cambios y usa **Update** y luego **Apply**. Durante la prueba de 30 segundos, abre una conexión HTTPS nueva y confirma desde ella.
+La tabla reservada es `inet runfw`. Si otro motor ya la administra, revisa su configuración antes de cambiar de instalación. Conectar la consola permite consultar el estado del firewall. Para instalar una política nueva, revisa los cambios y usa **Update** y luego **Apply**. Durante la prueba de 30 segundos, abre una conexión HTTPS nueva y confirma desde ella.

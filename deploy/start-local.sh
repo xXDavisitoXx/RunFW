@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$(id -u)" -eq 0 ]; then
-    echo "Ejecuta este script con tu usuario habitual. El script pedirá sudo para instalar el motor." >&2
+    echo "Ejecuta este script con tu usuario habitual. Pedirá sudo para instalar los servicios." >&2
     exit 1
 fi
 
@@ -16,29 +16,32 @@ if [ ! -x /usr/sbin/nft ] && [ ! -x /usr/bin/nft ] && [ ! -x /sbin/nft ]; then
     exit 1
 fi
 
+for runfw_command in cargo cc sudo getent journalctl; do
+    if ! command -v "$runfw_command" >/dev/null 2>&1; then
+        echo "Falta el comando requerido: $runfw_command" >&2
+        exit 1
+    fi
+done
+if [ ! -x /usr/bin/journalctl ] || ! getent group systemd-journal >/dev/null; then
+    echo "Se necesita /usr/bin/journalctl y el grupo systemd-journal para leer los logs." >&2
+    exit 1
+fi
+
+# Comprobar la autorización antes de invertir tiempo en compilar.
+if ! sudo -v; then
+    echo "Un administrador debe autorizar a tu usuario para usar sudo antes de instalar RunFW." >&2
+    exit 1
+fi
+
 cd "$(dirname "$0")/.."
-runfw_user=$(id -un)
+# Las herramientas de administración se comprueban con el PATH del instalador root.
+sudo sh deploy/install-system.sh --check
 runfw_build=$PWD/target
 cargo build --locked --release --target-dir "$runfw_build"
 
-sudo -v
-if ! getent group runfw >/dev/null; then
-    sudo groupadd --system runfw
-fi
-if ! id runfw-engine >/dev/null 2>&1; then
-    sudo useradd --system --gid runfw --shell "$(command -v nologin)" runfw-engine
-fi
-if ! id -nG "$runfw_user" | tr ' ' '\n' | grep -Fxq runfw; then
-    sudo usermod -aG runfw "$runfw_user"
+if [ -f .runfw/web.db ]; then
+    echo "Aviso: se ha encontrado .runfw/web.db. El servicio web usa /var/lib/runfw-web."
+    echo "Consulta instalacion.md para trasladar la cuenta y el certificado anteriores."
 fi
 
-sudo install -o root -g root -m 0755 "$runfw_build/release/runfw" /usr/local/bin/runfw
-sudo install -o root -g root -m 0644 deploy/runfw-engine.service deploy/runfw-restore.service /etc/systemd/system/
-sudo systemctl daemon-reload
-if ! sudo systemctl restart runfw-engine.service; then
-    sudo systemctl --no-pager status runfw-engine.service runfw-restore.service >&2 || true
-    exit 1
-fi
-sudo systemctl enable runfw-engine.service
-
-exec sg runfw -c 'RUNFW_SOCKET=/run/runfw/engine.sock /usr/local/bin/runfw web'
+exec sudo sh deploy/install-system.sh

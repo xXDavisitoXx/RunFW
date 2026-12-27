@@ -12,9 +12,9 @@ En Linux con systemd, nftables, Cargo y un compilador C, detén cualquier instan
 sh deploy/start-local.sh
 ```
 
-El script compila RunFW, instala y habilita el motor, añade tu usuario al grupo `runfw` y abre la consola conectada en [https://127.0.0.1:8443](https://127.0.0.1:8443). Pedirá `sudo` para la instalación. El motor sigue activo al cerrar la consola. Para volver a abrirla desde el repositorio, ejecuta `sg runfw -c '/usr/local/bin/runfw web'`.
+El script comprueba el acceso a `sudo` antes de compilar e instala el motor, la web y el lector del journal con cuentas de servicio propias sin login. Habilita `runfw.target` para arrancarlos con el equipo y muestra el token del primer administrador en la terminal y el comando para consultar la huella HTTPS. Abre [https://127.0.0.1:8443](https://127.0.0.1:8443) en el navegador; los servicios siguen activos al cerrar la terminal. Para reiniciar los tres procesos, usa `sudo systemctl restart runfw.target`.
 
-La consola reutiliza `.runfw/web.db` y el certificado local. El motor usa `/var/lib/runfw-engine` para su política. Las políticas del editor local usan una base aparte. Si ya hay una tabla `inet runfw` administrada por otro motor, revisa su política y su configuración antes de cambiar de instalación. El modo web escucha inicialmente en todas las interfaces. Consulta [HTTPS y acceso inicial](#https-y-acceso-inicial) para configurar la dirección de gestión.
+La consola instalada guarda su cuenta y certificado en `/var/lib/runfw-web`; el motor usa `/var/lib/runfw-engine` para su política. Una instalación anterior que usase `.runfw/web.db` requiere el traslado descrito en la [guía de instalación](instalacion.md#trasladar-la-consola-local-anterior). Las políticas del editor local usan una base aparte. Si ya hay una tabla `inet runfw` administrada por otro motor, revisa su política y su configuración antes de cambiar de instalación. El modo web escucha inicialmente en todas las interfaces. Consulta [HTTPS y acceso inicial](#https-y-acceso-inicial) para configurar la dirección de gestión.
 
 ## Probar el editor sin privilegios
 
@@ -62,7 +62,7 @@ SQLite registra primero la intención de aplicar. Si se pierde acceso, deja tran
 
 ## Servicios para Linux con systemd
 
-Las unidades de [deploy](deploy/) están preparadas para el binario de `cargo build --release --locked` ubicado en `/usr/local/bin/runfw`, controlado por root. El script de inicio local instala el motor y su unidad de restauración. Revisa las unidades en una máquina virtual con consola de recuperación antes de habilitar los servicios.
+Las unidades de [deploy](deploy/) están preparadas para el binario de `cargo build --release --locked` ubicado en `/usr/local/bin/runfw`, controlado por root. El instalador configura las tres cuentas y los cuatro servicios, y habilita `runfw.target` junto con la restauración al arrancar. Las tres unidades persistentes incluyen `PartOf=runfw.target`, de modo que parar o reiniciar el target propaga la operación a esos procesos. La restauración se ejecuta una vez y queda fuera de los reinicios del conjunto. Revisa las unidades en una máquina virtual con consola de recuperación antes de habilitar los servicios.
 
 | Proceso | Cuenta y grupo | Responsabilidad |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Las unidades de [deploy](deploy/) están preparadas para el binario de `cargo bu
 | runfw web | runfw-web, grupo runfw y suplementario runfw-journal | Servir HTTPS y conservar web.db, activation y https.pem en /var/lib/runfw-web |
 | runfw journal | runfw-journal, grupo runfw-journal y suplementario systemd-journal | Consultar exclusivamente eventos de RunFW bajo petición |
 
-Se necesitan las tres cuentas de servicio sin acceso interactivo, los grupos de las plantillas, systemd y un ejecutable nft con soporte JSON en /usr/sbin, /usr/bin o /sbin. El lector requiere /usr/bin/journalctl. Cada servicio crea sus directorios privados mediante systemd. Los sockets son `/run/runfw/engine.sock` y `/run/runfw-journal/reader.sock`. Restringe los grupos a las cuentas indicadas. Cualquier proceso con acceso al socket del motor podría solicitar modificaciones de la tabla. El control de roles se aplica en el servidor web.
+Se necesitan las tres cuentas de servicio sin acceso interactivo, los grupos de las plantillas, systemd y un ejecutable nft con soporte JSON en /usr/sbin, /usr/bin o /sbin. El lector requiere /usr/bin/journalctl. Cada servicio crea sus directorios privados mediante systemd. Los sockets son `/run/runfw/engine.sock` y `/run/runfw-journal/reader.sock`. Los grupos suplementarios se asignan desde las unidades de systemd. El instalador no añade al usuario humano a estos grupos. Restringe los grupos a las cuentas indicadas. Cualquier proceso con acceso al socket del motor podría solicitar modificaciones de la tabla. El control de roles se aplica en el servidor web.
 
 En un despliegue de laboratorio revisa el orden de arranque efectivo con los demás gestores de red y de firewall. El servicio de restauración se ordena antes de la red, pero un fallo de restauración por sí solo no impide que Linux levante interfaces. No dupliques las reglas de RunFW en nftables.conf.
 
