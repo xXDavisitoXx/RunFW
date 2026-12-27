@@ -1,10 +1,11 @@
 use crate::{Result, engine, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
+    process::Command,
     time::timeout,
 };
 
@@ -97,7 +98,6 @@ pub async fn logs(query: &Query) -> Result<Value> {
     query.validate()?;
     let mut args = vec![
         "--no-pager".to_owned(),
-        "-q".into(),
         "-o".into(),
         "json".into(),
         "--output-fields=MESSAGE".into(),
@@ -114,7 +114,7 @@ pub async fn logs(query: &Query) -> Result<Value> {
         args.push(format!("--until=@{until}"));
     }
     let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let data = engine::output("/usr/bin/journalctl", &refs, vec![]).await?;
+    let data = journal_output(&refs).await?;
     let rows = data
         .split(|b| *b == b'\n')
         .filter_map(|line| {
@@ -129,9 +129,59 @@ pub async fn logs(query: &Query) -> Result<Value> {
     Ok(json!(rows))
 }
 
+async fn journal_output(args: &[&str]) -> Result<Vec<u8>> {
+    timeout(Duration::from_secs(8), async {
+        let mut child = Command::new("/usr/bin/journalctl")
+            .env_clear()
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut stdout = child.stdout.take().ok_or("stdout")?.take(4_194_305);
+        let mut stderr = child.stderr.take().ok_or("stderr")?.take(4097);
+        let mut data = Vec::new();
+        let mut error = Vec::new();
+        tokio::try_join!(stdout.read_to_end(&mut data), stderr.read_to_end(&mut error))?;
+        ensure(data.len() <= 4_194_304, "Respuesta del journal demasiado grande")?;
+        let status = child.wait().await?;
+        // journalctl exits with 1 when --grep finds no entries in the selected interval.
+        if status.code() == Some(1) && data.is_empty() && error.is_empty() {
+            return Ok(data);
+        }
+        ensure(status.success(), "No se pudo consultar el journal")?;
+        Ok(data)
+    })
+    .await?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn no_matching_entries_are_empty() {
+        if !std::path::Path::new("/usr/bin/journalctl").exists()
+            || !std::process::Command::new("/usr/bin/journalctl")
+                .args(["--no-pager", "-q", "-n", "1"])
+                .status()
+                .is_ok_and(|status| status.success())
+        {
+            return;
+        }
+        let rows = journal_output(&[
+            "--no-pager",
+            "-o",
+            "json",
+            "--grep=^RunFW_TEST_NO_MATCH_8476bd03:",
+            "-n",
+            "1",
+        ])
+        .await
+        .unwrap();
+        assert!(rows.is_empty());
+    }
 
     #[test]
     fn bounded_journal_query() {
