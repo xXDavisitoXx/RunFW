@@ -62,7 +62,7 @@ const table=(fields,rows,id='')=>{
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
-let user,state,draft,page='policy',tab='filter',explorer=true,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='';
+let user,state,draft,page='policy',tab='filter',explorer=true,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,draggedRuleId='',stateError='';
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
@@ -97,10 +97,10 @@ async function start(){
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='policy';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
- try{await reload()}catch(e){render();notice(e.message)}
+ try{await reload()}catch(e){stateError=e.message;render()}
 }
 async function reload(keepRuleEditor=false){
- state=await api('state');draft=structuredClone((state.pending?state.pending.next:(state.staged||state.active))||blank());dirty=false;
+ state=await api('state');stateError='';draft=structuredClone((state.pending?state.pending.next:(state.staged||state.active))||blank());dirty=false;
  if(!keepRuleEditor||!edit())ruleEditor=null;
  render();
 }
@@ -118,14 +118,17 @@ const matchText=operand=>operandText(operand)||'Any';
 const uses=o=>draft.rules.filter(r=>[r.src,r.dst,r.service].includes(o.id));
 function render(){
  const sync=state?.sync||'error';
- const status={editor:'Editor local · sin aplicar',ok:'Sincronizado',drift:'Cambios externos',error:'Motor no disponible'}[sync];
+ const status=!state?'Sin conexión con el motor':{editor:'Editor local · sin aplicar',ok:'Conectado · firewall sincronizado',drift:'Conectado · cambios externos detectados',error:'Motor conectado · nftables no disponible'}[sync];
+ const detail=state?.sync_detail||stateError;
  const waiting=state?.pending;
  root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?'Expandir barra lateral':'Reducir barra lateral')}</div><small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='monitor'?user.role==='admin'&&state?.sync!=='editor':id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
  <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit','Cerrar sesión')}</div></aside>
- <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${sync==='ok'?'green':sync==='editor'?'amber':'red'}">${status}</span>${mini('refresh','refresh','Recargar')}${theme()}</div></header>
+ <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${sync==='ok'?'green':sync==='editor'?'amber':'red'}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh','Recargar')}${theme()}</div></header>
  <div class="content">
  ${waiting?`<div class="banner row"><strong>Política temporal hasta ${date(waiting.until)}. Confirma desde una conexión HTTPS nueva.</strong><div>${button('cancel','Revertir ahora','','',!canApply())}${button('confirm','Confirmar','','primary',!canApply())}</div></div>`:''}
- ${!state?'<div class="banner">No se pudo consultar el motor. Comprueba el servicio y el socket de RunFW.</div>':''}
+ ${!state?`<div class="banner"><strong>No hay conexión con el motor de RunFW.</strong> Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
+ ${state&&sync==='error'?`<div class="banner"><strong>La consola está conectada, pero nftables no responde.</strong> Comprueba que nft esté instalado y que el servicio del motor tenga permisos para consultar el firewall.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
+ ${state&&sync==='drift'?'<div class="banner"><strong>La consola está conectada.</strong> La tabla inet runfw tiene cambios externos respecto a la política guardada. Revisa el firewall antes de aplicar cambios.</div>':''}
  <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
  ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy','Defecto','refresh','',!edit()||!state?.default_policy):''}${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
