@@ -21,7 +21,10 @@ pub struct Object {
     id: String,
     name: String,
     kind: String,
+    #[serde(default)]
     value: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    members: Vec<String>,
     comment: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     icon: String,
@@ -163,6 +166,93 @@ fn compile_value(kind: &str, value: &str) -> Result<(&'static str, Value)> {
     }
 }
 
+// Resolve references once, including unused groups, so invalid drafts cannot be saved.
+fn resolve_object(
+    id: &str,
+    objects: &HashMap<&str, &Object>,
+    resolved: &mut HashMap<String, (&'static str, Value)>,
+    visiting: &mut HashSet<String>,
+) -> Result<(&'static str, Value)> {
+    if let Some(value) = resolved.get(id) {
+        return Ok(value.clone());
+    }
+    ensure(visiting.len() < 32, "Máximo 32 niveles de grupos")?;
+    ensure(
+        visiting.insert(id.into()),
+        "Un grupo no puede contener ciclos",
+    )?;
+    let object = objects.get(id).ok_or("Miembro de grupo inexistente")?;
+    let value = if matches!(object.kind.as_str(), "address-group" | "service-group") {
+        ensure(
+            object.value.is_empty(),
+            "Un grupo usa miembros, no un valor manual",
+        )?;
+        ensure(
+            object.members.len() <= 128,
+            "Máximo 128 miembros por grupo",
+        )?;
+        let mut unique = HashSet::new();
+        let mut family = None;
+        let mut values = Vec::new();
+        for member in &object.members {
+            ensure(unique.insert(member), "Miembro de grupo duplicado")?;
+            let (proto, value) = resolve_object(member, objects, resolved, visiting)?;
+            if (object.kind == "address-group" && proto == "empty-address-group")
+                || (object.kind == "service-group" && proto == "empty-service-group") { continue; }
+            let entries = if object.kind == "address-group" {
+                ensure(
+                    matches!(proto, "ip" | "ip6" | "empty-address-group"),
+                    "Un grupo IP solo admite direcciones y grupos IP",
+                )?;
+                ensure(
+                    *family.get_or_insert(proto) == proto,
+                    "Separa IPv4 e IPv6 en grupos distintos",
+                )?;
+                value
+                    .get("set")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_else(|| vec![value])
+            } else if proto == "service-group" {
+                value["set"].as_array().unwrap().clone()
+            } else {
+                ensure(
+                    matches!(proto, "tcp" | "udp" | "tcp-udp" | "sctp" | "dccp"),
+                    "Un grupo de servicios solo admite servicios con puerto y grupos de servicios",
+                )?;
+                let protocols = if proto == "tcp-udp" {
+                    vec!["tcp", "udp"]
+                } else {
+                    vec![proto]
+                };
+                protocols
+                    .into_iter()
+                    .map(|p| json!({"concat":[p,value]}))
+                    .collect()
+            };
+            for entry in entries {
+                if !values.contains(&entry) {
+                    ensure(
+                        values.len() < 4096,
+                        "Grupo expandido demasiado grande (máximo 4096 elementos)",
+                    )?;
+                    values.push(entry);
+                }
+            }
+        }
+        (family.unwrap_or(if values.is_empty() { if object.kind == "address-group" { "empty-address-group" } else { "empty-service-group" } } else { "service-group" }), json!({"set":values}))
+    } else {
+        ensure(
+            object.members.is_empty(),
+            "Solo los grupos pueden tener miembros",
+        )?;
+        compile_value(&object.kind, &object.value)?
+    };
+    visiting.remove(id);
+    resolved.insert(id.into(), value.clone());
+    Ok(value)
+}
+
 fn matches(left: Value, right: Value) -> Value {
     json!({"match":{"op":"==","left":left,"right":right}})
 }
@@ -275,7 +365,7 @@ impl Policy {
         )?;
         let mut ids = HashSet::new();
         let mut names = HashSet::new();
-        let mut objects = HashMap::new();
+        let mut definitions = HashMap::new();
         for o in &self.objects {
             ensure(
                 valid_id(&o.id) && ids.insert(&o.id),
@@ -303,8 +393,11 @@ impl Policy {
                 ),
                 "Color de objeto desconocido",
             )?;
-            let val = compile_value(&o.kind, &o.value)?;
-            objects.insert(&o.id, val);
+            definitions.insert(o.id.as_str(), o);
+        }
+        let mut objects = HashMap::new();
+        for o in &self.objects {
+            resolve_object(&o.id, &definitions, &mut objects, &mut HashSet::new())?;
         }
         let mut commands = vec![];
         if replace {
@@ -398,8 +491,11 @@ impl Policy {
                         &inline
                     }
                 };
+                if matches!(*proto, "empty-address-group" | "empty-service-group") {
+                    return Err("El grupo usado en una regla está vacío. Añade miembros antes de usarlo".into());
+                }
                 ensure(
-                    matches!(*proto, "tcp" | "udp" | "tcp-udp" | "sctp" | "dccp" | "protocol" | "icmpv6") == (field == "dport"),
+                    matches!(*proto, "tcp" | "udp" | "tcp-udp" | "sctp" | "dccp" | "protocol" | "icmpv6" | "service-group") == (field == "dport"),
                     "Tipo de objeto incompatible",
                 )?;
                 if field != "dport" {
@@ -412,6 +508,25 @@ impl Policy {
                 if *proto == "protocol" {
                     ensure(!negate, "No se puede negar un protocolo sin puerto")?;
                     expr.push(matches(json!({"meta":{"key":"l4proto"}}), value.clone()));
+                    continue;
+                }
+                if *proto == "service-group" {
+                    let mut protocols = vec![];
+                    for entry in value["set"].as_array().unwrap() {
+                        let protocol = entry["concat"][0].clone();
+                        if !protocols.contains(&protocol) {
+                            protocols.push(protocol);
+                        }
+                    }
+                    // Guard the transport header access, also for negated groups.
+                    expr.push(matches(
+                        json!({"meta":{"key":"l4proto"}}),
+                        json!({"set":protocols}),
+                    ));
+                    expr.push(json!({"match":{"op":op,"left":{"concat":[
+                        {"meta":{"key":"l4proto"}},
+                        {"payload":{"base":"th","offset":16,"len":16}}
+                    ]},"right":value}}));
                     continue;
                 }
                 if *proto == "tcp-udp" {
@@ -529,6 +644,175 @@ mod tests {
             original.compile(false).unwrap()
         );
     }
+    fn grouped_policy() -> Policy {
+        serde_json::from_value(json!({"objects":[
+            {"id":"hosts","name":"Equipos","kind":"address","value":"192.0.2.10,192.0.2.11","comment":""},
+            {"id":"network","name":"Red","kind":"address","value":"198.51.100.0/24","comment":""},
+            {"id":"nested","name":"Subgrupo","kind":"address-group","members":["hosts"],"comment":""},
+            {"id":"sources","name":"Origenes","kind":"address-group","members":["nested","network","hosts"],"comment":""},
+            {"id":"web","name":"Web","kind":"tcp","value":"443","comment":""},
+            {"id":"dns","name":"DNS","kind":"tcp-udp","value":"53","comment":""},
+            {"id":"ports","name":"Rango","kind":"udp","value":"8000-8080","comment":""},
+            {"id":"web-group","name":"Grupo web","kind":"service-group","members":["web"],"comment":""},
+            {"id":"services","name":"Servicios","kind":"service-group","members":["web-group","dns","ports","web"],"comment":""}
+        ],"rules":[{
+            "id":"allow","name":"Permitir grupos","chain":"forward","src":"sources","dst":"",
+            "service":"services","input":"","output":"","action":"accept","target":"",
+            "log":false,"enabled":true,"comment":""
+        }]})).unwrap()
+    }
+
+    #[test]
+    fn nested_groups_compile_and_follow_member_changes() {
+        let mut policy = grouped_policy();
+        let compiled = policy.compile(false).unwrap();
+        let expr = compiled["nftables"][6]["add"]["rule"]["expr"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            expr[0]["match"]["right"],
+            json!({"set":[
+                "192.0.2.10", "192.0.2.11", {"prefix":{"addr":"198.51.100.0","len":24}}
+            ]})
+        );
+        assert_eq!(
+            expr[2]["match"]["right"],
+            json!({"set":[
+                {"concat":["tcp",443]}, {"concat":["tcp",53]},
+                {"concat":["udp",53]}, {"concat":["udp",{"range":[8000,8080]}]}
+            ]})
+        );
+        assert_eq!(
+            expr[2]["match"]["left"]["concat"][0],
+            json!({"meta":{"key":"l4proto"}})
+        );
+        policy.objects[0].value = "203.0.113.10".into();
+        policy.rules[0].negate = vec!["saddr".into(), "dport".into()];
+        let changed = policy.compile(false).unwrap();
+        let expr = &changed["nftables"][6]["add"]["rule"]["expr"];
+        assert_eq!(expr[0]["match"]["right"]["set"][0], "203.0.113.10");
+        assert_eq!(expr[0]["match"]["op"], "!=");
+        assert_eq!(expr[2]["match"]["op"], "!=");
+        assert_eq!(expr[1]["match"]["right"], json!({"set":["tcp","udp"]}));
+        let saved = serde_json::to_value(&policy).unwrap();
+        assert_eq!(
+            saved["objects"][3]["members"],
+            json!(["nested", "network", "hosts"])
+        );
+        let restored: Policy = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.compile(false).unwrap(), changed);
+    }
+
+    #[test]
+    fn empty_groups_can_be_saved_before_objects() {
+        let mut policy: Policy = serde_json::from_value(json!({"objects":[
+            {"id":"g","name":"Grupo","kind":"address-group","members":[],"comment":""},
+            {"id":"s","name":"Servicios","kind":"service-group","members":[],"comment":""}
+        ],"rules":[]})).unwrap();
+        assert!(policy.compile(false).is_ok());
+        let mut rule = Rule::allow("r", "Regla", "input");
+        rule.src = Operand::Reference("g".into());
+        policy.rules.push(rule);
+        assert!(policy.compile(false).is_err());
+    }
+
+    #[test]
+    fn invalid_groups_are_rejected_even_when_unused() {
+        let original = grouped_policy();
+        for members in [
+            vec!["gone"],
+            vec!["sources"],
+            vec!["nested", "nested"],
+            vec!["web"],
+            vec!["hosts"; 129],
+        ] {
+            let mut policy = original.clone();
+            policy.rules.clear();
+            policy.objects[3].members = members.into_iter().map(String::from).collect();
+            assert!(policy.compile(false).is_err());
+        }
+        let mut policy = original.clone();
+        policy.objects[2].members = vec!["sources".into()];
+        assert!(policy.compile(false).is_err());
+        let mut policy = original.clone();
+        policy.objects[1].value = "2001:db8::/32".into();
+        assert!(policy.compile(false).is_err());
+        let mut policy = original.clone();
+        policy.objects[8].members = vec!["hosts".into()];
+        assert!(policy.compile(false).is_err());
+        let mut policy = original.clone();
+        policy.objects[3].value = "192.0.2.1".into();
+        assert!(policy.compile(false).is_err());
+        let mut policy = original.clone();
+        policy.objects[0].members = vec!["network".into()];
+        assert!(policy.compile(false).is_err());
+        let mut policy = original.clone();
+        policy.rules[0].dst = Operand::Reference("services".into());
+        assert!(policy.compile(false).is_err());
+        let mut policy = original;
+        policy.objects.remove(0);
+        assert!(policy.compile(false).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "only via groups_in_new_namespace"]
+    async fn isolated_groups() {
+        let parent = std::env::var_os("RUNFW_PARENT_NS").unwrap();
+        assert_ne!(
+            std::fs::read_link("/proc/self/ns/net").unwrap().as_os_str(),
+            parent
+        );
+        let mut policy = grouped_policy();
+        // Validate and install positive and negated groups in a private network namespace.
+        for replace in [false, true] {
+            if replace {
+                policy.rules[0].negate = vec!["saddr".into(), "dport".into()];
+            }
+            let compiled = serde_json::to_vec(&policy.compile(replace).unwrap()).unwrap();
+            for args in [vec!["-j", "-c", "-f", "-"], vec!["-j", "-f", "-"]] {
+                use tokio::io::AsyncWriteExt;
+                let mut child = tokio::process::Command::new("nft")
+                    .args(args)
+                    .stdin(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(&compiled)
+                    .await
+                    .unwrap();
+                let output = child.wait_with_output().await.unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires unprivileged user and network namespaces"]
+    fn groups_in_new_namespace() {
+        let parent = std::fs::read_link("/proc/self/ns/net").unwrap();
+        let status = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "policy::tests::isolated_groups",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("RUNFW_PARENT_NS", parent)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     #[test]
     fn inline_values_compile_like_referenced_objects() {
         let mut data = json!({

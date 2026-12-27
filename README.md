@@ -93,6 +93,8 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
 cargo build --locked --offline
 python3 tests/https.py
+python3 tests/rule_editor.py # Chromium o Firefox; también RUNFW_TEST_BROWSER=/ruta/al/navegador
+cargo test --locked --offline -- --ignored --exact policy::tests::groups_in_new_namespace --nocapture
 cargo test --locked --offline -- --ignored --exact engine::tests::nft_in_new_namespace --nocapture
 ```
 
@@ -100,6 +102,10 @@ La prueba HTTPS usa Python estándar, OpenSSL, el puerto local 8443 y datos temp
 
 ## Alcance actual
 
-Se admiten objetos IP individuales, listas de direcciones o redes de una misma familia, servicios TCP/UDP y rangos de puertos, negación, interfaces, estados de conexión, accept, drop, reject, SNAT, DNAT y masquerade. El explorador permite buscar objetos y consultar referencias. El monitor lista las tablas y los contadores de RunFW.
+Se admiten objetos IP individuales, listas de direcciones o redes de una misma familia, servicios TCP/UDP/SCTP/DCCP y rangos de puertos, grupos IP y de servicios con miembros por referencia y grupos anidados, negación, interfaces, estados de conexión, accept, drop, reject, SNAT, DNAT y masquerade. El explorador permite buscar objetos y consultar referencias. El monitor lista las tablas y los contadores de RunFW.
 
-Quedan pendientes la importación general de reglas preexistentes, la edición de todas las expresiones nativas, otras familias de tablas, grupos anidados, roles personalizables, MFA, una auditoría de seguridad independiente, pruebas de carga, pruebas visuales en navegadores y pruebas de arranque en distintas distribuciones. La interfaz está en español. La versión actual es para evaluación en laboratorio.
+En **Objetos → Nuevo objeto**, elige **Grupo IP** o **Grupo de servicios**, asigna un nombre y marca sus miembros. Puedes incluir otros grupos del mismo tipo. Selecciona después el grupo desde el botón **+** de origen/destino (grupos IP) o servicio (grupos de servicios) en una regla. Al modificar los miembros, todas las reglas que referencian el grupo usan su nuevo contenido tras guardar y aplicar la política. Por ejemplo, `Servidores_web` puede reunir los objetos `Web_01` y `Web_02`, y `Servicios_web` los servicios TCP 80 y TCP 443.
+
+Los grupos IP separan IPv4 de IPv6. Los grupos de servicios admiten distintos protocolos con puerto y rangos; los protocolos sin puerto se siguen usando directamente en las reglas. Se pueden crear grupos vacíos y asignar objetos desde el desplegable con buscador del formulario del objeto. Para usar un grupo en una regla debe contener miembros. Cada grupo admite hasta 128 miembros y hasta 4096 elementos al expandirse. Se rechazan ciclos, referencias inexistentes y tipos incompatibles, incluso en grupos sin usar. Las referencias muestran los grupos que contienen un objeto y las reglas afectadas; no se puede eliminar un objeto mientras esté en uso.
+
+Quedan pendientes la importación general de reglas preexistentes, la edición de todas las expresiones nativas, otras familias de tablas, roles personalizables, MFA, una auditoría de seguridad independiente, pruebas de carga, pruebas visuales en navegadores y pruebas de arranque en distintas distribuciones. La interfaz está en español. La versión actual es para evaluación en laboratorio.

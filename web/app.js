@@ -25,7 +25,7 @@ const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[k]}"
 const objectIcons=[['','Automático'],['monitor','Equipo / PC'],['laptop','Portátil'],['mobile','Móvil / tablet'],['printer','Impresora'],['router','Router / switch'],['wifi','Punto de acceso Wi-Fi'],['camera','Cámara'],['network','Red'],['service','Servidor'],['database','Base de datos'],['cloud','Cloud'],['objects','Grupo'],['shield','Seguridad']];
 const objectColors=[['','Predeterminado'],['blue','Azul'],['cyan','Cian'],['teal','Turquesa'],['green','Verde'],['lime','Lima'],['amber','Ámbar'],['orange','Naranja'],['red','Rojo'],['pink','Rosa'],['purple','Morado'],['indigo','Índigo'],['slate','Gris']];
 function objectIcon(o){
- const shape=objectIcons.some(([key])=>key&&key===o.icon)?o.icon:o.kind==='address'?'network':'service';
+ const shape=objectIcons.some(([key])=>key&&key===o.icon)?o.icon:isGroup(o)?'objects':isAddress(o)?'network':'service';
  const color=objectColors.some(([key])=>key&&key===o.color)?' object-color-'+o.color:'';
  return `<span class="object-icon${color}">${icon(shape)}</span>`;
 }
@@ -115,7 +115,21 @@ function operandText(operand){
  return operand.kind==='address'||['tcp','udp','tcp-udp','sctp','dccp'].includes(operand.kind)?operand.value:`${operand.kind.toUpperCase()} ${operand.value}`;
 }
 const matchText=operand=>operandText(operand)||'Any';
-const uses=o=>draft.rules.filter(r=>[r.src,r.dst,r.service].includes(o.id));
+const isGroup=o=>['address-group','service-group'].includes(o.kind);
+const isAddress=o=>['address','address-group'].includes(o.kind);
+const isPortService=o=>['tcp','udp','tcp-udp','sctp','dccp','service-group'].includes(o.kind);
+const objectSummary=o=>isGroup(o)?(o.members||[]).map(id=>draft.objects.find(member=>member.id===id)?.name||id).join(', '):isAddress(o)?o.value:o.kind.toUpperCase()+' '+o.value;
+const objectType=o=>({'address-group':'Grupo IP','service-group':'Grupo de servicios',address:'Equipo / red'}[o.kind]||o.kind.toUpperCase());
+function uses(o){
+ const related=new Set([o.id]);
+ let count;
+ do{
+  count=related.size;
+  for(const group of draft.objects)if(group.members?.some(id=>related.has(id)))related.add(group.id);
+ }while(related.size!==count);
+ return [...draft.objects.filter(group=>group.id!==o.id&&group.members?.includes(o.id)),
+  ...draft.rules.filter(rule=>[rule.src,rule.dst,rule.service].some(id=>related.has(id)))];
+}
 function render(){
  const sync=state?.sync||'error';
  const status=!state?'Sin conexión con el motor':{editor:'Editor local · sin aplicar',ok:'Conectado · firewall sincronizado',drift:'Conectado · cambios externos detectados',error:'Motor conectado · nftables no disponible'}[sync];
@@ -137,7 +151,7 @@ function render(){
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
- return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?'':o.kind.toUpperCase()+' ')}${esc(o.value)}</small></span></button>`).join('')||empty('Sin objetos','Crea una red o un servicio con +','objects')}</div></section>`;
+ return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
 }
 function policy(){
  const hooks=tab==='filter'?['input','forward','output']:['prerouting','postrouting'];
@@ -158,8 +172,8 @@ function policy(){
  if(ruleEditor)$('#rule-editor-slot').append(ruleEditor);
 }
 function objects(){
- const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(o.kind)}</td><td>${esc(o.value)}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
- $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define una red, un equipo o un servicio para reutilizarlo en la política.','objects')}</div>`;
+ const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
+ $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
 }
 
 function modal(title,body,save,submit,extraAction=''){
@@ -175,37 +189,74 @@ function modal(title,body,save,submit,extraAction=''){
 function editObject(i){
  const item=draft.objects[i]||{id:newId()};
  const fields=
- select('objectType','Tipo de objeto',[['address','Equipo, red o grupo IP'],['service','Servicio (puerto)']],item.kind==='tcp'||item.kind==='udp'?'service':'address')+
- `<div id="objectProtocol">${select('protocol','Protocolo',['tcp','udp'],item.kind==='udp'?'udp':'tcp')}</div>`+
- `<div class="wide"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
+ select('objectType','Tipo de objeto',[
+  ['address','Equipo o red'],['service','Servicio (puerto)'],
+  ['address-group','Grupo IP'],['service-group','Grupo de servicios']
+ ],isGroup(item)?item.kind:isPortService(item)?'service':'address')+
+ `<div id="objectProtocol">${select('protocol','Protocolo',[...portProtocols,['tcp-udp','TCP y UDP']],item.kind||'tcp')}</div>`+
+ `<div class="wide" id="objectValue"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
+ `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar miembros…')}<div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small></span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
+ `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos…')}<div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}</span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
  `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
  select('color','Color del icono',objectColors,item.color||'');
  const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
  modal(i===undefined?'Crear objeto':'Editar objeto',`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
+  if(!edit())return;
   const copy=structuredClone(draft);
-  data.kind=data.objectType==='service'?data.protocol:'address';
-  delete data.objectType;delete data.protocol;
+  data.kind=data.objectType==='service'?data.protocol:data.objectType;
+  if(isGroup(data)){
+   data.members=[...dlg.querySelectorAll('[name=member]:checked:not(:disabled)')].map(input=>input.value);
+   data.value='';
+  }
+  delete data.objectType;delete data.protocol;delete data.member;delete data.parentGroup;
   if(!data.icon)delete data.icon;
   if(!data.color)delete data.color;
   if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error('Ya existe un objeto con ese nombre. Escribe otro nombre.');
   const record={...data,id:item.id};
   if(i===undefined)copy.objects.push(record);else copy.objects[i]=record;
+  for(const checkbox of dlg.querySelectorAll('[name=parentGroup]:not(:disabled)')){
+   const group=copy.objects.find(o=>o.id===checkbox.value);
+   group.members=(group.members||[]).filter(id=>id!==item.id);
+   if(checkbox.checked)group.members.push(item.id);
+  }
   await api('preview',{policy:copy});draft=copy;changed()
  },deleteAction);
- const type=$('[name=objectType]'),protocol=$('#objectProtocol'),value=$('[name=value]');
- const shape=$('[name=icon]'),color=$('[name=color]');
+ const type=dlg.querySelector('[name=objectType]'),protocol=$('#objectProtocol'),value=dlg.querySelector('[name=value]');
+ const shape=dlg.querySelector('[name=icon]'),color=dlg.querySelector('[name=color]');
  function updateIcon(){
   $('#objectIconPreview').innerHTML=objectIcon({kind:type.value,icon:shape.value,color:color.value});
  }
+ function filterMembers(){
+  const query=dlg.querySelector('[data-filter=groupMembers]').value.toLowerCase();
+  for(const row of dlg.querySelectorAll('[data-member-kind]')){
+   const compatible=row.dataset.memberKind===type.value;
+   row.hidden=!compatible||!row.textContent.toLowerCase().includes(query);
+   row.querySelector('input').disabled=!compatible||!edit();
+  }
+ }
  function updateObjectType(){
-  const service=type.value==='service';protocol.hidden=!service;
+  const service=type.value==='service',group=type.value.endsWith('-group');protocol.hidden=!service;
+  $('#objectValue').hidden=group;value.disabled=group||!edit();value.required=!group;
+  $('#objectMembers').hidden=!group;
   $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
-  $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080). Elige TCP o UDP arriba.':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
+  $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080).':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
   value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
-  updateIcon();
+  for(const row of dlg.querySelectorAll('[data-parent-kind]')){
+   const compatible=row.dataset.parentKind===(service||type.value==='service-group'?'service-group':'address-group');
+   row.hidden=!compatible;
+   row.querySelector('input').disabled=!compatible||!edit();
+  }
+  filterMembers();updateIcon();
  }
  shape.onchange=color.onchange=updateIcon;
- type.onchange=updateObjectType;updateObjectType()
+ dlg.querySelector('[data-filter=groupMembers]').oninput=event=>{event.stopPropagation();filterMembers()};
+ dlg.querySelector('[data-filter=assignGroupList]').oninput=event=>{
+  event.stopPropagation();
+  const query=event.target.value.toLowerCase();
+  for(const row of dlg.querySelectorAll('[data-parent-kind]'))row.hidden=row.querySelector('input').disabled||!row.textContent.toLowerCase().includes(query);
+ };
+ type.onchange=updateObjectType;updateObjectType();
+ if(!edit())dlg.querySelectorAll('input,select,textarea').forEach(field=>field.disabled=true);
 }
 function operandField(name,label,operand,editable){
  const service=name==='service';
@@ -323,8 +374,8 @@ function editRule(i){
    const wasOpen=!picker.hidden;
    closePicker(form);
    if(wasOpen)return;
-   const objects=draft.objects.filter(o=>(o.kind!=='address')===(field.name==='service'));
-   results.innerHTML=objects.map(o=>`<button type="button" class="object" data-reference="${esc(o.id)}" title="${esc(o.name+' · '+o.value)}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(o.kind==='address'?o.value:o.kind.toUpperCase()+' '+o.value)}</small></span></button>`).join('');
+   const objects=draft.objects.filter(o=>(!isAddress(o))===(field.name==='service'));
+   results.innerHTML=objects.map(o=>`<button type="button" class="object" data-reference="${esc(o.id)}" title="${esc(o.name+' · '+objectSummary(o))}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('');
    search.value='';
    filterObjects();
    picker.hidden=false;
@@ -339,7 +390,8 @@ function editRule(i){
    if(field.name==='service'){
     const kind=draft.objects.find(object=>object.id===field.dataset.reference)?.kind;
     group.querySelectorAll('.protocol-menu input').forEach(input=>input.checked=input.value===kind);
-    group.querySelector('.protocol-menu input')?.dispatchEvent(new Event('change'));
+    if(kind!=='service-group')group.querySelector('.protocol-menu input')?.dispatchEvent(new Event('change'));
+    else{group.querySelector('.protocol-toggle').textContent='Según grupo';field.disabled=false;toggle.disabled=false;}
    }
    closePicker(form);
    field.focus();
@@ -350,7 +402,7 @@ function editRule(i){
    protocols.forEach(input=>input.checked=current==='tcp-udp'?['tcp','udp'].includes(input.value):input.value===(current||'tcp'));
    const updateProtocols=()=>{
     const selected=protocols.filter(input=>input.checked).map(input=>input.value);
-    protocolToggle.textContent=selected.map(value=>protocolLabels[value]).join(', ')||'Protocolo';
+    protocolToggle.textContent=draft.objects.find(o=>o.id===field.dataset.reference)?.kind==='service-group'?'Según grupo':selected.map(value=>protocolLabels[value]).join(', ')||'Protocolo';
     protocolMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));
     const withoutPort=selected.some(value=>networkProtocols.some(([key])=>key===value));
     if(withoutPort){field.value='';field.dataset.reference='';}
@@ -359,6 +411,8 @@ function editRule(i){
     field.placeholder=withoutPort?'No usa puertos':'Any o None';
    };
    protocols.forEach(input=>input.onchange=()=>{
+    const reference=draft.objects.find(o=>o.id===field.dataset.reference);
+    if(reference?.kind==='service-group'){field.dataset.reference='';field.value='';}
     if(input.checked){
      const pair=['tcp','udp'].includes(input.value);
      protocols.forEach(other=>{if(other!==input&&(!pair||!['tcp','udp'].includes(other.value)))other.checked=false;});
@@ -552,7 +606,7 @@ async function action(op,arg){
   if(!edit())return;
   const list=op==='deleteObject'?draft.objects:draft.rules;
   if(list===draft.rules&&managedWebRule(list[i]))return;
-  if(list===draft.objects&&uses(list[i]).length)throw Error('Quita el objeto de las reglas que lo usan antes de eliminarlo.');
+  if(list===draft.objects&&uses(list[i]).length)throw Error('Quita el objeto de los grupos y las reglas que lo usan antes de eliminarlo.');
   if(confirm('¿Eliminar «'+list[i].name+'» del borrador?')){
    list.splice(i,1);
    if(dlg.open)dlg.close();

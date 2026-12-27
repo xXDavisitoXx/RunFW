@@ -88,3 +88,5 @@ pre,code{font:12px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wra
 tr[data-row],summary{cursor:pointer}tr[data-row].draggable{cursor:pointer}tr[data-row].draggable:active{cursor:grabbing}tr[data-row].dragging{opacity:.42;cursor:grabbing}tr[data-row].drag-over{box-shadow:inset 0 2px var(--accent)}td details[open]{min-width:290px;max-width:480px}
 @media(min-width:851px){.work .bar input{max-width:155px}.work .tabs{gap:15px;overflow-x:auto}}
 @media(max-width:600px){.rule-grid{grid-template-columns:1fr}.service-field{grid-column:auto;grid-template-columns:minmax(0,2fr) minmax(90px,1fr) 30px;gap:7px}}
+
+.group-members{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:7px;margin:8px 0}.group-members>label{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}.group-members small{display:block;color:var(--muted);overflow-wrap:anywhere}
