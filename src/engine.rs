@@ -75,6 +75,10 @@ struct Pending {
     reverting: bool,
     #[serde(default)]
     listen: Option<Listen>,
+    #[serde(default)]
+    original_snapshot: Option<Value>,
+    #[serde(default)]
+    restore_table: Option<String>,
 }
 
 fn open(path: &Path) -> Result<Connection> {
@@ -159,12 +163,15 @@ pub async fn output(bin: &str, args: &[&str], data: Vec<u8>) -> Result<Vec<u8>> 
     .await?
 }
 
-async fn nft(args: &[&str], data: Vec<u8>) -> Result<Value> {
-    let bin = ["/usr/sbin/nft", "/usr/bin/nft", "/sbin/nft"]
+fn nft_bin() -> Result<&'static str> {
+    ["/usr/sbin/nft", "/usr/bin/nft", "/sbin/nft"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        .ok_or("nft no encontrado")?;
-    let buf = output(bin, args, data).await?;
+        .ok_or_else(|| "nft no encontrado".into())
+}
+
+async fn nft(args: &[&str], data: Vec<u8>) -> Result<Value> {
+    let buf = output(nft_bin()?, args, data).await?;
     Ok(if buf.is_empty() {
         Value::Null
     } else {
@@ -187,13 +194,6 @@ impl State {
         self.active.is_none() && self.snapshot.is_none()
     }
 
-    async fn target(&self) -> Result<&'static str> {
-        if self.first_apply() && self.pending.is_none() {
-            let tables = nft(&["-j", "list", "tables"], vec![]).await?;
-            return Ok(first_table(rows(&tables)?));
-        }
-        Ok(self.table())
-    }
 }
 
 fn rows(value: &Value) -> Result<&[Value]> {
@@ -205,14 +205,6 @@ fn rows(value: &Value) -> Result<&[Value]> {
 
 fn has_table(rows: &[Value], table: &str) -> bool {
     rows.iter().any(|r| r["table"]["family"] == "inet" && r["table"]["name"] == table)
-}
-
-fn first_table(rows: &[Value]) -> &'static str {
-    if has_table(rows, DEFAULT_TABLE) {
-        ALTERNATE_TABLE
-    } else {
-        DEFAULT_TABLE
-    }
 }
 
 async fn current(table: &str) -> Result<Option<Value>> {
@@ -230,6 +222,17 @@ async fn current(table: &str) -> Result<Option<Value>> {
         "Tabla desconocida",
     )?;
     Ok(Some(list))
+}
+
+async fn table_text(table: &str) -> Result<String> {
+    Ok(String::from_utf8(output(nft_bin()?, &["-s", "list", "table", "inet", table], vec![]).await?)?)
+}
+
+async fn restore_table(table: &str, original: &str) -> Result<()> {
+    let data = format!("delete table inet {table}\n{original}\n").into_bytes();
+    output(nft_bin()?, &["-c", "-f", "-"], data.clone()).await?;
+    output(nft_bin()?, &["-f", "-"], data).await?;
+    ensure(current(table).await?.is_some(), "No se pudo restaurar la tabla anterior")
 }
 
 fn ownership_chain(chain: &Value) -> bool {
@@ -344,6 +347,20 @@ async fn recover(db: &mut Connection, boot: bool, force: bool) -> Result<()> {
     }
     let table = s.table();
     let actual = current(table).await?;
+    if s.first_apply()
+        && let Some(pending) = &s.pending
+        && let Some(original) = &pending.restore_table
+    {
+        if actual != pending.original_snapshot {
+            ensure(
+                owned(&actual, &pending.next, &pending.tag) || (boot && actual.is_none()),
+                "Conflicto al restaurar la tabla anterior. Revisión local necesaria",
+            )?;
+            restore_table(table, original).await?;
+        }
+        s.pending = None;
+        return save(db, &mut s, "system", if boot { "restore" } else { "rollback" });
+    }
     if actual != s.snapshot {
         let own_trial = s
             .pending
@@ -379,16 +396,18 @@ async fn start_trial(
     listen: Option<Listen>,
     install_policy: bool,
 ) -> Result<()> {
-    let table = if install_policy {
-        s.target().await?
+    let table = s.table();
+    let expected = if install_policy { current(table).await? } else { None };
+    if install_policy && !s.first_apply() {
+        ensure(expected == s.snapshot, "Cambios externos detectados")?;
+    }
+    let restore_text = if install_policy && s.first_apply() && expected.is_some() {
+        Some(table_text(table).await?)
     } else {
-        s.table()
+        None
     };
-    if install_policy {
-        ensure(
-            current(table).await? == s.snapshot,
-            "Cambios externos detectados",
-        )?;
+    if restore_text.is_some() {
+        ensure(current(table).await? == expected, "Cambios externos detectados")?;
     }
     s.alternate_table = table == ALTERNATE_TABLE;
     let tag = if install_policy {
@@ -404,10 +423,12 @@ async fn start_trial(
         snapshot: s.snapshot.clone(),
         reverting: c.op == "revert",
         listen,
+        original_snapshot: if restore_text.is_some() { expected.clone() } else { None },
+        restore_table: restore_text,
     });
     if install_policy {
         save(db, s, &c.actor, "prepare")?;
-        let actual = match install(table, &next, &s.snapshot, &tag).await {
+        let actual = match install(table, &next, &expected, &tag).await {
             Ok(v) => v,
             Err(e) => {
                 recover(db, false, true).await?;
@@ -561,7 +582,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         return discover(managed.then(|| s.table()), None).await;
     }
     if c.op == "state" {
-        let mut table = s.table();
+        let table = s.table();
         let mut external = None;
         let mut discovery_detail = None;
         let template = s.listen.as_ref().map(|l| Policy::initial(l.address(), l.port));
@@ -572,34 +593,20 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
                 .filter(|p| !p.tag.is_empty())
                 .map(|_| s.table());
             match discover(trial_table, Some(template)).await {
-                Ok(discovery) => {
-                    if s.pending.is_none() {
-                        table = first_table(rows(&discovery)?);
-                    }
-                    external = Some(discovery);
-                }
+                Ok(discovery) => external = Some(discovery),
                 Err(error) => discovery_detail = Some(error.to_string()),
             }
         }
         let (sync, counters, detail) = if live {
-            let actual = if external.is_none() && s.first_apply() && s.pending.is_none() {
-                match s.target().await {
-                    Ok(target) => {
-                        table = target;
-                        current(table).await
-                    }
-                    Err(error) => Err(error),
-                }
-            } else {
-                current(table).await
-            };
+            let actual = current(table).await;
             match actual {
                 Ok(actual)
-                    if &actual
-                        == s.pending
-                            .as_ref()
-                            .map(|p| &p.snapshot)
-                            .unwrap_or(&s.snapshot) =>
+                    if (s.first_apply() && s.pending.is_none())
+                        || &actual
+                            == s.pending
+                                .as_ref()
+                                .map(|p| &p.snapshot)
+                                .unwrap_or(&s.snapshot) =>
                 {
                     let live_table = if actual.is_some() {
                         nft(&["-j", "list", "table", "inet", table], vec![]).await.ok()
@@ -648,13 +655,9 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         }));
     }
     if c.op == "preview" {
-        let table = if live {
-            s.target().await.unwrap_or_else(|_| s.table())
-        } else {
-            s.table()
-        };
+        let table = s.table();
         return sync_web_rule(&s, c.policy.ok_or("Falta política")?)
-            .compile(table, s.snapshot.is_some());
+            .compile(table, live && current(table).await?.is_some() || s.snapshot.is_some());
     }
     ensure(
         c.version == s.version,
@@ -691,8 +694,8 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         match c.op.as_str() {
             "update" => {
                 let p = sync_web_rule(&s, c.policy.ok_or("Falta la política")?);
-                let table = if live { s.target().await? } else { s.table() };
-                let data = serde_json::to_vec(&p.compile(table, s.snapshot.is_some())?)?;
+                let table = s.table();
+                let data = serde_json::to_vec(&p.compile(table, (live && current(table).await?.is_some()) || s.snapshot.is_some())?)?;
                 if live {
                     nft(&["-j", "-c", "-f", "-"], data).await?;
                 }
@@ -838,7 +841,7 @@ mod tests {
         let mut state = State { listen: Some(listen), ..Default::default() };
         let trial = |next, reverting| Pending {
             next: Some(next), tag: String::new(), until: 0, peer: String::new(),
-            snapshot: None, reverting, listen: None,
+            snapshot: None, reverting, listen: None, original_snapshot: None, restore_table: None,
         };
 
         confirm_policy(&mut state, trial(first.clone(), false));
@@ -1038,8 +1041,7 @@ mod tests {
                 .any(|row| row["table"]["name"] == "other")
         );
 
-        // A fresh database can review and apply alongside a foreign table
-        // using the original name, even if it already contains RunFW rules.
+        // A fresh database replaces the existing RunFW table after review.
         let original = current(DEFAULT_TABLE).await.unwrap();
         nft(&["add", "table", "ip", "legacy"], vec![]).await.unwrap();
         nft(&["add", "chain", "ip", "legacy", "input",
@@ -1053,7 +1055,7 @@ mod tests {
         dispatch(&mut fresh, setup, true).await.unwrap();
         let status = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
         assert_eq!(status["sync"], "ok");
-        assert_eq!(status["managed_table"], ALTERNATE_TABLE);
+        assert_eq!(status["managed_table"], DEFAULT_TABLE);
         assert_eq!(status["initial_import"], true);
         let discovery = &status["external"];
         assert!(has_table(rows(discovery).unwrap(), DEFAULT_TABLE));
@@ -1076,11 +1078,10 @@ mod tests {
 
         let mut apply = cmd("apply", load(&fresh).unwrap().version);
         dispatch(&mut fresh, apply.clone(), true).await.unwrap();
-        assert!(current(ALTERNATE_TABLE).await.unwrap().is_some());
-        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
+        assert!(current(ALTERNATE_TABLE).await.unwrap().is_none());
+        assert_ne!(current(DEFAULT_TABLE).await.unwrap(), original);
         let cancel = cmd("cancel", load(&fresh).unwrap().version);
         dispatch(&mut fresh, cancel, true).await.unwrap();
-        assert!(current(ALTERNATE_TABLE).await.unwrap().is_none());
         assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
 
         apply.version = load(&fresh).unwrap().version;
@@ -1091,13 +1092,13 @@ mod tests {
         let confirmed = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
         assert!(confirmed["external"].is_null());
         let inventory = dispatch(&mut fresh, cmd("external_policy", 0), true).await.unwrap();
-        assert!(has_table(rows(&inventory).unwrap(), DEFAULT_TABLE));
+        assert!(!has_table(rows(&inventory).unwrap(), DEFAULT_TABLE));
         assert!(!has_table(rows(&inventory).unwrap(), ALTERNATE_TABLE));
         assert_eq!(confirmed["active"], json!(draft));
-        assert_eq!(confirmed["managed_table"], ALTERNATE_TABLE);
-        nft(&["delete", "table", "inet", ALTERNATE_TABLE], vec![]).await.unwrap();
+        assert_eq!(confirmed["managed_table"], DEFAULT_TABLE);
+        nft(&["delete", "table", "inet", DEFAULT_TABLE], vec![]).await.unwrap();
         recover(&mut fresh, true, false).await.unwrap();
-        assert!(current(ALTERNATE_TABLE).await.unwrap().is_some());
-        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), original);
+        assert!(current(DEFAULT_TABLE).await.unwrap().is_some());
+        assert_ne!(current(DEFAULT_TABLE).await.unwrap(), original);
     }
 }

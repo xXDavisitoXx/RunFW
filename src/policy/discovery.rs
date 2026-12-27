@@ -82,7 +82,9 @@ fn candidate(native: &Value, family: &str, hook: &str, index: usize) -> Option<R
         _ => return None,
     };
     rule.counter = false;
-    for (index, condition) in conditions.iter().enumerate() {
+    let mut index = 0;
+    while index < conditions.len() {
+        let condition = &conditions[index];
         if condition.as_object()?.len() != 1 {
             return None;
         }
@@ -91,11 +93,54 @@ fn candidate(native: &Value, family: &str, hook: &str, index: usize) -> Option<R
                 return None;
             }
             rule.counter = true;
+        } else if condition["match"]["left"]["meta"]["key"] == "l4proto" {
+            import_combined_port(&mut rule, condition, conditions.get(index + 1)?)?;
+            index += 1;
         } else {
             import_match(&mut rule, condition.get("match")?)?;
         }
+        index += 1;
     }
     Some(rule)
+}
+
+fn import_combined_port(rule: &mut Rule, guard: &Value, port_match: &Value) -> Option<()> {
+    let guard = guard.get("match")?;
+    if guard["op"] != "==" || guard["left"] != serde_json::json!({"meta":{"key":"l4proto"}}) {
+        return None;
+    }
+    let protocols = guard["right"]["set"].as_array()?;
+    if protocols.len() != 2
+        || !protocols.contains(&serde_json::json!("tcp"))
+        || !protocols.contains(&serde_json::json!("udp"))
+    {
+        return None;
+    }
+    let port_match = port_match.get("match")?;
+    if port_match["left"] != serde_json::json!({"payload":{"base":"th","offset":16,"len":16}})
+        || !matches!(port_match["op"].as_str(), Some("==" | "!="))
+        || !matches!(rule.service, Operand::Reference(ref id) if id.is_empty())
+    {
+        return None;
+    }
+    let right = &port_match["right"];
+    let literal = if let Some(port) = right.as_u64() {
+        port.to_string()
+    } else {
+        let [start, end] = right.get("range")?.as_array()?.as_slice() else {
+            return None;
+        };
+        format!("{}-{}", start.as_u64()?, end.as_u64()?)
+    };
+    ports(&literal).ok()?;
+    if port_match["op"] == "!=" {
+        rule.negate.push("dport".into());
+    }
+    rule.service = Operand::Inline {
+        kind: "tcp-udp".into(),
+        value: literal,
+    };
+    Some(())
 }
 
 fn rule_bytes(compiled: &Value) -> usize {
@@ -204,4 +249,77 @@ fn import_match(rule: &mut Rule, value: &Value) -> Option<()> {
         value: literal,
     };
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn imports_previous_runfw_tcp_udp_rule() {
+        let native = json!({
+            "family":"inet", "table":"runfw", "chain":"input", "handle":4,
+            "comment":"runfw-7d322801bf790bf501d3d3342e8231d8",
+            "expr":[
+                {"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":["tcp","udp"]}}},
+                {"match":{"op":"==","left":{"payload":{"base":"th","offset":16,"len":16}},"right":22}},
+                {"counter":{"packets":0,"bytes":0}},
+                {"accept":null}
+            ]
+        });
+        let rule = candidate(&native, "inet", "input", 0).unwrap();
+        assert_eq!(
+            rule.service,
+            Operand::Inline {
+                kind: "tcp-udp".into(),
+                value: "22".into()
+            }
+        );
+        assert!(rule.counter);
+        let compiled = Policy {
+            rules: vec![rule],
+            ..Policy::default()
+        }
+        .compile("runfw_managed", false)
+        .unwrap();
+        let expressions = &compiled["nftables"][6]["add"]["rule"]["expr"];
+        assert!(expressions.as_array().unwrap().contains(&native["expr"][0]));
+        assert!(expressions.as_array().unwrap().contains(&native["expr"][1]));
+    }
+
+    #[test]
+    fn rejects_unguarded_transport_header_and_other_protocols() {
+        let mut native = json!({"expr":[
+            {"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":["tcp","udp"]}}},
+            {"match":{"op":"==","left":{"payload":{"base":"th","offset":16,"len":16}},"right":22}},
+            {"accept":null}
+        ]});
+        assert!(candidate(&native, "inet", "input", 0).is_some());
+        native["expr"].as_array_mut().unwrap().remove(0);
+        assert!(candidate(&native, "inet", "input", 0).is_none());
+        native["expr"].as_array_mut().unwrap().insert(0, json!({"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":["tcp","sctp"]}}}));
+        assert!(candidate(&native, "inet", "input", 0).is_none());
+    }
+
+    #[test]
+    fn offers_previous_runfw_rule_as_import_candidate() {
+        let rows = vec![
+            json!({"table":{"family":"inet","name":"runfw"}}),
+            json!({"chain":{"family":"inet","table":"runfw","name":"input","type":"filter","hook":"input","prio":0,"policy":"drop"}}),
+            json!({"rule":{"family":"inet","table":"runfw","chain":"input","comment":"runfw-7d322801bf790bf501d3d3342e8231d8","expr":[
+                {"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":["tcp","udp"]}}},
+                {"match":{"op":"==","left":{"payload":{"base":"th","offset":16,"len":16}},"right":22}},
+                {"counter":{"packets":0,"bytes":0}}, {"accept":null}
+            ]}}),
+        ];
+        let imported = candidates(&rows, &Policy::initial(None, 8443), "runfw_managed");
+        assert_eq!(
+            imported.get(&2).unwrap().service,
+            Operand::Inline {
+                kind: "tcp-udp".into(),
+                value: "22".into()
+            }
+        );
+    }
 }

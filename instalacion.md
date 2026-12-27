@@ -110,4 +110,4 @@ Después, un administrador puede entrar en una sesión root, situarse en este re
   sudo nft -j list tables
   ```
 
-En el primer acceso, revisa las reglas existentes en naranja y la plantilla de RunFW en verde. Las reglas compatibles se incorporan al borrador de **Access Control**. RunFW instala su política en `inet runfw` o usa `inet runfw_managed` si la primera tabla ya existe. Para instalar la política revisada, usa **Guardar política** y luego **Apply**. Durante la prueba de 30 segundos, abre una conexión HTTPS nueva y confirma desde ella.
+En el primer acceso, revisa las reglas existentes en naranja y la plantilla de RunFW en verde. Las reglas compatibles se incorporan al borrador de **Access Control**. RunFW instala la política revisada en `inet runfw`; si esa tabla ya existe, la reemplaza al pulsar **Apply** y conserva su contenido anterior durante la prueba. Si se cancela o caduca, restaura la tabla anterior. Para instalar la política revisada, usa **Guardar política** y luego **Apply**. Durante la prueba de 30 segundos, abre una conexión HTTPS nueva y confirma desde ella.
