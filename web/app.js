@@ -172,7 +172,7 @@ function render(){
  ${!state?`<div class="banner"><strong>No hay conexión con el motor de RunFW.</strong> Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
  ${state&&sync==='error'?`<div class="banner"><strong>La consola está conectada, pero nftables no responde.</strong> Comprueba que nft esté instalado y que el servicio del motor tenga permisos para consultar el firewall.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
  ${state&&sync==='drift'?`<div class="banner warning"><strong>La consola está conectada.</strong> La tabla inet ${esc(state.managed_table||'runfw')} tiene cambios externos. Revisa el firewall antes de aplicar cambios.</div>`:''}
- ${page==='policy'&&reviewing?`<div class="banner"><strong>Políticas existentes de nftables.</strong> Las reglas detectadas están en naranja y las de la plantilla en verde. Las filas marcadas «Solo consulta» permanecen en su tabla original.</div>`:''}
+ ${page==='policy'&&reviewing?`<div class="banner"><strong>Políticas existentes de nftables.</strong> Las reglas detectadas están en naranja y las de la plantilla en verde. Las reglas que no se pueden importar se marcan «Encontrada existente».</div>`:''}
  ${page==='policy'&&state?.discovery_detail?`<div class="banner warning"><strong>No se pudo consultar la política existente.</strong> ${esc(state.discovery_detail)}</div>`:''}
  <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
  ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy','Defecto','refresh','',!edit()||!state?.default_policy):''}${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
@@ -204,7 +204,7 @@ function policy(){
   const rules=list.filter(r=>r.chain===h);
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
-  return count?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}</td></tr>`).join(''):'';
+  return count?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -718,6 +718,21 @@ async function action(op,arg){
   const source=tab==='external'?externalInventory:state.external;
   const rule=source?.nftables[i]?.rule;
   if(rule)modal('Regla de nftables',`<p>${esc(rule.family+' '+rule.table+' / '+rule.chain)}</p><pre>${esc(JSON.stringify(rule.expr,null,2))}</pre>`);
+  return;
+ }
+ if(op==='removeNative'){
+  if(!edit())return;
+  const entry=existingRules().find(({index})=>index===i);
+  if(!entry||entry.template)return;
+  if(entry.candidate){
+   const ruleIndex=draft.rules.findIndex(rule=>rule.id===entry.candidate.id);
+   if(ruleIndex!==-1)draft.rules.splice(ruleIndex,1);
+  }else{
+   state.external.nftables.splice(i,1);
+   state.external.candidates?.[i]&&delete state.external.candidates[i];
+  }
+  changed();
+  notice('Regla quitada del borrador. Pulsa «Guardar política» para conservar el cambio.');
   return;
  }
  if(op==='defaults'){

@@ -174,6 +174,7 @@ window.addEventListener('error',event=>errors.push(event.message));
  await action('update');
  assert(!dirty&&!draft.rules.some(rule=>rule.id===unwanted.id),'La regla descartada reapareció después de guardar');
  assert($('#rules .origin-external')&&$('#rules .origin-template'),'El color debe mantenerse hasta confirmar');
+ assert($('#rules [data-op="deleteRule:0"]'),'La regla importada debe mostrar el icono para quitarla');
  externalInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
  saved.active=saved.staged;saved.staged=null;saved.external=null;
  await reload();
