@@ -21,6 +21,7 @@ El validador comprueba, entre otros aspectos:
 - cadenas base válidas (`input`, `forward` y `output`);
 - familias IP válidas (`ip` o `ip6`);
 - estados de conexión válidos y sin duplicados;
+- flags TCP válidas, sin duplicados y compatibles con servicios exclusivamente TCP;
 - protocolos, interfaces, direcciones y puertos compatibles;
 - acciones y destinos admitidos;
 - límites de negaciones, expresiones y tamaños de reglas.
@@ -53,3 +54,11 @@ Después consulta la tabla y verifica que la instalación pertenece a RunFW. La 
 | Apply | Comprueba el JSON con `nft -j -c -f -` y, si todo es correcto, instala la transacción. |
 | Confirmar | Convierte la instalación temporal en la política activa. |
 
+
+## Flags TCP
+
+Al crear o editar una regla, el desplegable **Flags** aparece con TCP o con un objeto/grupo de servicios exclusivamente TCP. Permite marcar `fin`, `syn`, `rst`, `psh`, `ack`, `urg`, `ece` y `cwr`. Al cambiar a otro protocolo o a TCP/UDP se limpia la selección.
+
+La propiedad opcional `tcp_flags` guarda la selección como una lista de nombres en minúsculas. Se compara la combinación completa: `["syn", "ack"]` equivale a `tcp flags == syn,ack`; las demás flags deben estar desactivadas. Sin selección no se añade ninguna condición de flags. También se puede filtrar por flags sin restringir el puerto: en ese caso la regla se limita a TCP.
+
+Este selector no permite máscaras ni representar una coincidencia NULL (todas las flags a cero).

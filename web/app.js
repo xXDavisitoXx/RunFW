@@ -37,6 +37,7 @@ const select=(key,label,values,current)=>`<label>${label}<select name="${key}">$
 const chainInfo={input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',prerouting:'Antes de decidir el destino del tráfico',postrouting:'Después de decidir el destino del tráfico'};
 const portProtocols=[['tcp','TCP'],['udp','UDP'],['sctp','SCTP · señalización telefónica'],['dccp','DCCP · multimedia']];
 const networkProtocols=[['icmp','ICMP · ping, traceroute y errores'],['igmp','IGMP · multicast'],['esp','ESP · IPsec'],['ah','AH · IPsec'],['gre','GRE · túneles'],['ipip','IPIP · túneles']];
+const tcpFlags=[['fin','Fin de transmisión'],['syn','Inicia conexión'],['rst','Reinicia conexión'],['psh','Entrega datos a la aplicación'],['ack','Confirma recepción'],['urg','Datos urgentes'],['ece','Notificación de congestión'],['cwr','Ventana de congestión reducida']];
 const protocolLabels=Object.fromEntries([...portProtocols,...networkProtocols].map(([key,label])=>[key,label.split(' · ')[0]]));
 const empty=(title,text,k='policy')=>`<div class="empty">${icon(k)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p></div>`;
 const brand=`<div class="brand">${icon('shield')}<span>RunFW</span></div>`;
@@ -206,7 +207,7 @@ function policy(){
   const rules=list.filter(r=>r.chain===h);
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
-  return count?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join(''):'';
+  return count?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join(''):'';
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -427,6 +428,7 @@ function editRule(i){
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Puerto',item.service,editable)}
+   <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">Sin filtrar</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
    ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any o None"')}
    ${input('output','Interfaz de salida',item.output,'text','placeholder="Any o None"')}
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
@@ -440,6 +442,29 @@ function editRule(i){
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
  const {chain,action:act,target}=form.elements;
+ const flagsField=form.querySelector('.tcp-flags-field'),flagsSelect=flagsField.querySelector('details'),flagOptions=[...flagsField.querySelectorAll('input')];
+ function updateFlagSummary(){
+  flagsField.querySelector('summary').textContent=flagOptions.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'Sin filtrar';
+  flagOptions.forEach(input=>input.closest('label').classList.toggle('selected',input.checked));
+ }
+ function tcpOnly(object,seen=new Set()){
+  if(!object||seen.has(object.id))return false;
+  if(object.kind==='tcp')return true;
+  if(object.kind!=='service-group'||!object.members?.length)return false;
+  const next=new Set(seen);next.add(object.id);
+  return object.members.every(id=>tcpOnly(draft.objects.find(o=>o.id===id),next));
+ }
+ function updateFlags(){
+  const field=form.elements.service,reference=draft.objects.find(o=>o.id===field.dataset.reference);
+  const protocols=[...form.querySelectorAll('.protocol-menu [name="protocol"]:checked')];
+  const available=reference?tcpOnly(reference):protocols.length===1&&protocols[0].value==='tcp';
+  flagsField.hidden=!available;
+  flagOptions.forEach(input=>{input.disabled=!available;if(!available)input.checked=false;});
+  if(!available)flagsSelect.open=false;
+  updateFlagSummary();
+ }
+ flagOptions.forEach(input=>input.onchange=updateFlagSummary);
+ form.addEventListener('click',e=>{if(!flagsField.contains(e.target))flagsSelect.open=false;});
  const chainToggle=form.querySelector('.chain-toggle'),chainMenu=form.querySelector('.chain-menu');
  function updateChain(){chainToggle.innerHTML=`<span>${chain.value}</span><small class="ct-option-description">${chainInfo[chain.value]}</small>`;chainMenu.querySelectorAll('.chain-option').forEach(option=>option.classList.toggle('selected',option.dataset.chain===chain.value));}
  chainToggle.onclick=()=>{chainMenu.hidden=!chainMenu.hidden;chainToggle.setAttribute('aria-expanded',String(!chainMenu.hidden));};
@@ -479,7 +504,7 @@ function editRule(i){
    const button=e.target.closest('[data-remove-selection]');
    if(button&&editable){selections.splice(Number(button.dataset.removeSelection),1);showSelections();}
   };
-  field.oninput=()=>{field.dataset.reference='';if(chips){selections=[];field.dataset.multiple='';chips.innerHTML='';}};
+  field.oninput=()=>{field.dataset.reference='';if(field.name==='service')updateFlags();if(chips){selections=[];field.dataset.multiple='';chips.innerHTML='';}};
   function filterObjects(){
    const query=search.value.trim().toLowerCase();
    for(const option of results.children)option.hidden=!option.textContent.toLowerCase().includes(query);
@@ -510,10 +535,11 @@ function editRule(i){
    field.value=operandText(field.dataset.reference);
    if(field.name==='service'){
     const kind=draft.objects.find(object=>object.id===field.dataset.reference)?.kind;
-    group.querySelectorAll('.protocol-menu input').forEach(input=>input.checked=input.value===kind);
+    group.querySelectorAll('.protocol-menu input').forEach(input=>input.checked=kind==='tcp-udp'?['tcp','udp'].includes(input.value):input.value===kind);
     if(kind!=='service-group')group.querySelector('.protocol-menu input')?.dispatchEvent(new Event('change'));
     else{group.querySelector('.protocol-toggle').textContent='Según grupo';field.disabled=false;toggle.disabled=false;}
    }
+   updateFlags();
    closePicker(form);
    field.focus();
   };
@@ -530,10 +556,11 @@ function editRule(i){
     field.disabled=withoutPort;
     toggle.disabled=withoutPort;
     field.placeholder=withoutPort?'No usa puertos':'Any o None';
+    updateFlags();
    };
    protocols.forEach(input=>input.onchange=()=>{
     const reference=draft.objects.find(o=>o.id===field.dataset.reference);
-    if(reference?.kind==='service-group'){field.dataset.reference='';field.value='';}
+    if(reference){field.dataset.reference='';field.value=reference.kind==='service-group'?'':reference.value;}
     if(input.checked){
      const pair=['tcp','udp'].includes(input.value);
      protocols.forEach(other=>{if(other!==input&&(!pair||!['tcp','udp'].includes(other.value)))other.checked=false;});
@@ -566,7 +593,8 @@ function editRule(i){
   try{
    const data=Object.fromEntries(new FormData(form));
    data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
-   delete data.ctAny;delete data.ctNone;delete data.protocol;
+   delete data.ctAny;delete data.ctNone;delete data.protocol;delete data.tcpFlag;
+   data.tcp_flags=flagsField.hidden?[]:flagOptions.filter(input=>input.checked).map(input=>input.value);
    for(const key of ['src','dst'])data[key]=readOperand(form.elements[key]);
    const serviceField=form.elements.service,serviceGroup=serviceField.closest('[data-operand]');
    const serviceProtocols=[...serviceGroup.querySelectorAll('.protocol-menu input:checked')].map(input=>input.value);

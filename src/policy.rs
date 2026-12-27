@@ -57,6 +57,8 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     ct: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tcp_flags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     negate: Vec<String>,
     log: bool,
     #[serde(default = "default_counter")]
@@ -548,6 +550,13 @@ impl Policy {
                         "Familias IP incompatibles",
                     )?;
                 }
+                if field == "dport" && !r.tcp_flags.is_empty() {
+                    ensure(
+                        *proto == "tcp" || (*proto == "service-group"
+                            && value["set"].as_array().unwrap().iter().all(|entry| entry["concat"][0] == "tcp")),
+                        "Flags requiere un servicio exclusivamente TCP",
+                    )?;
+                }
                 let op = if negate { "!=" } else { "==" };
                 if *proto == "protocol" {
                     ensure(!negate, "No se puede negar un protocolo sin puerto")?;
@@ -589,6 +598,22 @@ impl Policy {
                     field
                 };
                 expr.push(json!({"match":{"op":op,"left":{"payload":{"protocol":proto,"field":field}},"right":value}}));
+            }
+            if !r.tcp_flags.is_empty() {
+                let mut unique = HashSet::new();
+                ensure(
+                    r.tcp_flags.len() <= 8 && r.tcp_flags.iter().all(|flag|
+                        matches!(flag.as_str(), "fin" | "syn" | "rst" | "psh" | "ack" | "urg" | "ece" | "cwr")
+                            && unique.insert(flag)),
+                    "Flags TCP inválidas o duplicadas",
+                )?;
+                // A scalar bitmask compares the complete combination, not a set of alternatives.
+                let bits = r.tcp_flags.iter().fold(0u8, |bits, flag| bits | match flag.as_str() {
+                    "fin" => 1, "syn" => 2, "rst" => 4, "psh" => 8,
+                    "ack" => 16, "urg" => 32, "ece" => 64, "cwr" => 128, _ => unreachable!(),
+                });
+                expr.push(matches(json!({"meta":{"key":"l4proto"}}), json!("tcp")));
+                expr.push(matches(json!({"payload":{"protocol":"tcp","field":"flags"}}), json!(bits)));
             }
             if r.counter { expr.push(json!({"counter":null})); }
             if r.log {
@@ -645,6 +670,7 @@ impl Rule {
             action: "accept".into(),
             target: String::new(),
             ct: String::new(),
+            tcp_flags: vec![],
             negate: vec![],
             enabled: true,
             log: false,
@@ -905,6 +931,51 @@ mod tests {
         let invalid: Policy = serde_json::from_value(data).unwrap();
         assert!(invalid.compile(DEFAULT_TABLE, false).is_err());
     }
+    #[test]
+    fn tcp_flags_are_exact_validated_and_persisted() {
+        let mut policy = Policy::default();
+        let mut rule = Rule::allow("flags", "Flags TCP", "input");
+        rule.tcp_flags = vec!["syn".into(), "ack".into()];
+        rule.log = true;
+        policy.rules.push(rule);
+        let restored: Policy = serde_json::from_value(serde_json::to_value(&policy).unwrap()).unwrap();
+        assert_eq!(restored, policy);
+        let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
+        // Both the logging and verdict rules must carry the same TCP and flags constraints.
+        for index in [6, 7] {
+            let expr = compiled["nftables"][index]["add"]["rule"]["expr"].as_array().unwrap();
+            assert_eq!(expr[0], matches(json!({"meta":{"key":"l4proto"}}), json!("tcp")));
+            assert_eq!(expr[1], matches(json!({"payload":{"protocol":"tcp","field":"flags"}}), json!(18)));
+        }
+        policy.rules[0].tcp_flags = ["fin", "syn", "rst", "psh", "ack", "urg", "ece", "cwr"].map(String::from).to_vec();
+        assert_eq!(policy.compile(DEFAULT_TABLE, false).unwrap()["nftables"][6]["add"]["rule"]["expr"][1]["match"]["right"], 255);
+        for flags in [vec!["syn", "syn"], vec!["unknown"], vec!["SYN"]] {
+            policy.rules[0].tcp_flags = flags.into_iter().map(String::from).collect();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+        }
+        policy.rules[0].tcp_flags.clear();
+        assert!(serde_json::to_value(&policy).unwrap()["rules"][0].get("tcp_flags").is_none());
+    }
+
+    #[test]
+    fn tcp_flags_require_exclusively_tcp_services() {
+        let mut policy = grouped_policy();
+        policy.rules[0].tcp_flags = vec!["syn".into()];
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err()); // Mixed service group.
+        policy.rules[0].service = Operand::Reference("web-group".into());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_ok()); // Nested TCP group.
+        policy.rules[0].service = Operand::Reference("web".into());
+        assert!(policy.compile(DEFAULT_TABLE, false).is_ok());
+        for kind in ["tcp", "udp", "tcp-udp", "sctp", "dccp"] {
+            policy.rules[0].service = Operand::Inline { kind: kind.into(), value: "443".into() };
+            assert_eq!(policy.compile(DEFAULT_TABLE, false).is_ok(), kind == "tcp");
+        }
+        policy.rules[0].service = Operand::Inline { kind: "protocol".into(), value: "icmp".into() };
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+        policy.rules[0].enabled = false;
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+    }
+
     #[test]
     fn tcp_udp_port_compiles_to_one_rule() {
         let mut policy = Policy::default();
