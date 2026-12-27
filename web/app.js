@@ -97,6 +97,7 @@ async function start(){
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='policy';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
+ clearTimeout(logView.timer);Object.assign(logView,{rows:[],query:'',filters:[],auto:false,updated:0,error:'',selected:''});
  try{await reload()}catch(e){stateError=e.message;render()}
 }
 async function reload(keepRuleEditor=false){
@@ -158,6 +159,7 @@ function ruleOrigin(rule){
  return state.default_policy?.rules.some(template=>template.id===rule.id)?'template':'';
 }
 function render(){
+ clearTimeout(logView.timer);if(page!=='logs'){logView.request++;logView.busy=false}
  const sync=state?.sync||'error';
  const status=!state?'Sin conexión con el motor':{editor:'Editor local · sin aplicar',ok:hasExternalPolicy()?'Conectado · políticas existentes detectadas':'Conectado · firewall sincronizado',drift:'Conectado · cambios externos detectados',error:'Motor conectado · nftables no disponible'}[sync];
  const reviewing=hasExternalPolicy();
@@ -622,7 +624,144 @@ function closeRule(){
  ruleEditor=null;
  ($(`[data-op="rule:${index}"]`)||$('[data-op=rule]'))?.focus();
 }
+const logView={period:'24h',since:'',until:'',limit:200,query:'',filters:[],target:'src',auto:false,interval:10,rows:[],updated:0,error:'',busy:false,request:0,timer:null,selected:''};
+const logPeriods=[['1h','Última hora'],['today','Hoy'],['24h','Últimas 24 horas'],['yesterday','Ayer'],['week','Esta semana'],['7d','Últimos 7 días'],['month','Este mes'],['30d','Últimos 30 días'],['all','Todo el tiempo'],['custom','Personalizado']];
+function logQuery(){
+ const now=new Date(),start=new Date(now);let since=null,until=null;
+ switch(logView.period){
+  case '1h':since=+now/1000-3600;break;
+  case 'today':start.setHours(0,0,0,0);since=+start/1000;break;
+  case 'yesterday':start.setHours(0,0,0,0);until=+start/1000-1;start.setDate(start.getDate()-1);since=+start/1000;break;
+  case 'week':start.setHours(0,0,0,0);start.setDate(start.getDate()-(start.getDay()+6)%7);since=+start/1000;break;
+  case 'month':start.setDate(1);start.setHours(0,0,0,0);since=+start/1000;break;
+  case '24h':case '7d':case '30d':since=+now/1000-({'24h':1,'7d':7,'30d':30}[logView.period])*86400;break;
+  case 'custom':
+   if(!logView.since||!logView.until)throw Error('Indica el inicio y el final del intervalo.');
+   since=+new Date(logView.since)/1000;until=+new Date(logView.until)/1000+59;
+   if(!Number.isFinite(since)||!Number.isFinite(until)||since<0||since>until)throw Error('El intervalo de tiempo no es válido.');
+ }
+ return {since:since===null?null:Math.floor(since),until:until===null?null:Math.floor(until),limit:logView.limit};
+}
+function parseLog([ts,msg]){
+ const [prefix,...parts]=msg.split(/\s+/),[,rule,action]=prefix.split(':');
+ return {ts:Number(ts)/1e6,msg,rule,action,...Object.fromEntries(parts.filter(p=>p.includes('=')).map(p=>{const i=p.indexOf('=');return [p.slice(0,i),p.slice(i+1)]}))};
+}
+function logIP(value){
+ let text=String(value).toLowerCase();
+ if(text.includes(':')){
+  if(text.includes('.')){const i=text.lastIndexOf(':'),v4=logIP(text.slice(i+1));if(!v4||v4.bits!==32)return null;text=text.slice(0,i+1)+(v4.n>>16n).toString(16)+':'+(v4.n&65535n).toString(16)}
+  const halves=text.split('::');if(halves.length>2)return null;
+  const left=halves[0]?halves[0].split(':'):[],right=halves[1]?halves[1].split(':'):[];
+  const missing=8-left.length-right.length;
+  if((halves.length===1&&missing!==0)||(halves.length===2&&missing<1))return null;
+  const words=[...left,...Array(halves.length===2?missing:0).fill('0'),...right];
+  if(words.some(p=>! /^[0-9a-f]{1,4}$/.test(p)))return null;
+  return {bits:128,n:words.reduce((n,p)=>(n<<16n)+BigInt(parseInt(p,16)),0n)};
+ }
+ const parts=text.split('.');if(parts.length!==4||parts.some(p=>! /^\d{1,3}$/.test(p)||Number(p)>255))return null;
+ return {bits:32,n:parts.reduce((n,p)=>(n<<8n)+BigInt(p),0n)};
+}
+function logAddressMatch(address,network){
+ const [ip,prefix]=String(network).split('/'),a=logIP(address),b=logIP(ip);
+ if(!a||!b||a.bits!==b.bits)return false;
+ const bits=prefix===undefined?b.bits:Number(prefix);if(!Number.isInteger(bits)||bits<0||bits>b.bits)return false;
+ const shift=BigInt(b.bits-bits);return a.n>>shift===b.n>>shift;
+}
+function logObjectMatch(o,event,field,seen=new Set()){
+ if(!o||seen.has(o.id))return false;
+ seen=new Set(seen).add(o.id);
+ if(isGroup(o))return (o.members||[]).some(id=>logObjectMatch(draft.objects.find(x=>x.id===id),event,field,seen));
+ if(isAddress(o))return (field==='src'?[event.SRC]:field==='dst'?[event.DST]:[event.SRC,event.DST]).some(ip=>logAddressMatch(ip,o.value));
+ if(field!=='service')return false;
+ const normalize=p=>({'1':'icmp','6':'tcp','17':'udp','33':'dccp','58':'icmpv6','132':'sctp','ipv6-icmp':'icmpv6'}[String(p).toLowerCase()]||String(p).toLowerCase());
+ const proto=normalize(event.PROTO||'');
+ if(o.kind==='protocol'){const value=normalize(o.value);return value==='icmp'?['icmp','icmpv6'].includes(proto):value===proto}
+ if(o.kind==='icmpv6')return ['icmpv6','ipv6-icmp','58'].includes(proto);
+ if(!['tcp','udp','tcp-udp','sctp','dccp'].includes(o.kind))return o.kind===proto;
+ if(!(o.kind==='tcp-udp'?['tcp','udp'].includes(proto):o.kind===proto))return false;
+ return String(o.value).split(',').some(range=>{const [a,b=a]=range.split('-').map(Number);return !!event.DPT&&Number(event.DPT)>=a&&Number(event.DPT)<=b});
+}
+function logNames(){return new Map([...(state?.previous?.rules||[]),...(state?.active?.rules||[]),...(state?.pending?.next?.rules||[])].map(r=>[r.id,r.name]))}
+function logEntity(event,field){
+ const value=field==='src'?event.SRC:field==='dst'?event.DST:[event.PROTO,event.DPT].filter(Boolean).join(' / ');
+ const matches=draft.objects.filter(o=>!isGroup(o)&&(field==='service'?!isAddress(o):isAddress(o))&&logObjectMatch(o,event,field));
+ // Prefer a host object over its containing network.
+ matches.sort((a,b)=>Number(String(a.value).includes('/'))-Number(String(b.value).includes('/')));
+ const o=matches[0];
+ return o?`<span class="log-entity" title="${esc(value)}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(value)}</small></span></span>`:esc(value||'—');
+}
+function logTerms(query){
+ const result=[];const re=/\s*(?:(src|dst|service|action|rule|in|out|spt|dpt):)?("[^"]*"|[^\s"]+)/gy;let pos=0;
+ while(pos<query.trimEnd().length){re.lastIndex=pos;const match=re.exec(query);if(!match)throw Error('Consulta inválida. Usa, por ejemplo, src:"Servidor web" action:drop.');result.push({field:match[1]||'',value:match[2].replace(/^"|"$/g,'')});pos=re.lastIndex}
+ return result;
+}
+function logMatches(e,term,names){
+ const value=term.value.toLowerCase(),o=draft.objects.find(o=>o.name.toLowerCase()===value);
+ if(['src','dst','service'].includes(term.field)){
+  if(o)return (term.field==='service'?!isAddress(o):isAddress(o))&&logObjectMatch(o,e,term.field);
+  if(term.field!=='service')return logAddressMatch(term.field==='src'?e.SRC:e.DST,value);
+  return [e.PROTO,e.DPT,[e.PROTO,e.DPT].join('/')].some(v=>String(v||'').toLowerCase()===value);
+ }
+ const field={action:e.action,rule:[e.rule,names.get(e.rule)].join(' '),in:e.IN,out:e.OUT,spt:e.SPT,dpt:e.DPT}[term.field];
+ if(term.field)return String(field||'').toLowerCase().includes(value);
+ return [e.msg,names.get(e.rule),...draft.objects.filter(o=>logObjectMatch(o,e,isAddress(o)?'any':'service')).map(o=>o.name)].join(' ').toLowerCase().includes(value);
+}
+function logResults(){
+ const names=logNames();let terms;
+ try{terms=logTerms(logView.query);$('#log-query-error').textContent=''}catch(error){$('#log-query-error').textContent=error.message;terms=null}
+ const events=terms?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&terms.every(t=>logMatches(e,t,names))&&logView.filters.every(f=>{const o=draft.objects.find(o=>o.id===f.id);return !!o&&logObjectMatch(o,e,f.field)})):[];
+ $('#log-count').textContent=`${events.length} de ${logView.rows.length} eventos recibidos`;
+ $('#log-chips').innerHTML=(logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'): '')+logView.filters.map((f,i)=>button('logRemove:'+i,({src:'Origen',dst:'Destino',any:'Origen o destino',service:'Servicio'}[f.field])+': '+(draft.objects.find(o=>o.id===f.id)?.name||'Objeto eliminado')+' ×','objects')).join('');
+ const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td>${esc(date(e.ts))}</td><td><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td>${logEntity(e,'src')}</td><td>${logEntity(e,'dst')}</td><td>${logEntity(e,'service')}</td><td>${esc(e.SPT||'—')}</td><td>${esc(names.get(e.rule)||e.rule)}</td><td>${esc(e.IN||'—')}</td><td>${esc(e.OUT||'—')}</td></tr>`).join('');
+ const scroll=$('#log-table .scroll'),top=scroll?.scrollTop||0,left=scroll?.scrollLeft||0;
+ $('#log-table').innerHTML=table(['Hora','Acción','Origen','Destino','Servicio','Puerto origen','Regla','Entrada','Salida'],rows,'events')+(rows?'':empty('Sin coincidencias',logView.rows.length?'Ajusta los filtros o amplía el intervalo de tiempo.':'No se recibieron eventos. Comprueba el registro de las reglas y el acceso al journal.','logs'));
+ $('#log-table .scroll').scrollTo(left,top);
+ const event=events.find(e=>e.ts+'|'+e.msg===logView.selected);
+ $('#log-detail').innerHTML=event?`<div class="row"><h3>Detalles del evento</h3>${mini('logDetailClear','close','Cerrar detalles')}</div><div class="actions">${button('logFrom:src','Filtrar por origen','plus')}${button('logFrom:dst','Filtrar por destino','plus')}${button('logFrom:rule','Filtrar por regla','plus')}</div><pre>${esc(event.msg)}</pre>`:'Selecciona un evento para ver el mensaje completo y filtrar por sus campos.';
+}
+function logsPanel(){
+ if(page!=='logs')return;
+ const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('[data-filter=log-objects]')?.value||'';
+ $('#view').innerHTML=`<div class="work log-work ${explorer?'':'closed'}"><section class="panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label>${mini('explorer','panel','Mostrar u ocultar Explorer')}</div></div>
+ <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
+ ${logView.period==='custom'?`<div class="bar actions">${input('logSince','Desde',logView.since,'datetime-local')}${input('logUntil','Hasta',logView.until,'datetime-local')}<small>Hora local del navegador</small></div>`:''}
+ <div class="bar log-help"><span>Filtros:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar filtros','close')}</div></form>
+ <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?'Consultando journal…':logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?'Actualizado '+new Date(logView.updated).toLocaleTimeString('es-ES'):'Sin consultar'}</span><small>El límite se aplica antes de filtrar · retención de journald</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>
+ ${explorer?`<section class="panel log-explorer"><div class="bar row"><h3>Explorer</h3><span class="pill">Filtrar logs</span></div><div class="bar stack compact"><label>Añadir objeto como<select id="log-target">${[['src','Origen'],['dst','Destino'],['any','Origen o destino']].map(([k,v])=>`<option value="${k}" ${logView.target===k?'selected':''}>${v}</option>`).join('')}</select></label>${search('log-objects','Buscar objetos…')}<small>Los servicios filtran por protocolo y puerto de destino. Los grupos incluyen sus miembros.</small></div><div class="scroll" id="log-objects">${draft.objects.map((o,i)=>`<button class="object" data-op="logObject:${i}" title="Añadir como filtro">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span>${icon('plus')}</button>`).join('')||empty('Sin objetos','Crea objetos desde la pestaña Objetos.','objects')}</div></section>`:''}</div>`;
+ $('#log-form').onsubmit=e=>{e.preventDefault();readLogControls();fetchLogs()};
+ $('#log-period').onchange=e=>{readLogControls();logView.period=e.target.value;logsPanel();if(logView.period!=='custom')fetchLogs()};
+ $('#log-query').oninput=e=>{logView.query=e.target.value;logResults()};
+ $('#log-limit').onchange=()=>{readLogControls();fetchLogs()};
+ $('#log-interval').onchange=e=>{logView.interval=Number(e.target.value);scheduleLogs()};
+ if($('#log-target'))$('#log-target').onchange=e=>logView.target=e.target.value;
+ for(const field of document.querySelectorAll('[name=logSince],[name=logUntil]'))field.onchange=readLogControls;
+ logResults();
+ const objectInput=$('[data-filter=log-objects]');if(objectInput){objectInput.value=objectSearch;objectInput.dispatchEvent(new Event('input',{bubbles:true}))}
+ const restore=focusId?document.getElementById(focusId):focusName?document.getElementsByName(focusName)[0]:null;
+ if(restore){restore.focus({preventScroll:true});if(selection!==null&&selection!==undefined&&restore.setSelectionRange)try{restore.setSelectionRange(selection,selectionEnd)}catch{}}
+}
+function readLogControls(){
+ logView.query=$('#log-query')?.value??logView.query;logView.limit=Number($('#log-limit')?.value||logView.limit);
+ logView.since=$('[name=logSince]')?.value??logView.since;logView.until=$('[name=logUntil]')?.value??logView.until;
+}
+function scheduleLogs(){
+ clearTimeout(logView.timer);
+ if(logView.auto&&page==='logs'&&user)logView.timer=setTimeout(()=>{if(!document.hidden&&!dlg.open)fetchLogs();else scheduleLogs()},logView.interval*1000);
+}
+async function fetchLogs(){
+ clearTimeout(logView.timer);const request=++logView.request;let query;
+ try{query=logQuery()}catch(error){logView.error=error.message;logView.busy=false;logsPanel();scheduleLogs();return}
+ logView.busy=true;logView.error='';
+ const refresh=$('[data-op=logRefresh]');if(refresh)refresh.disabled=true;
+ try{
+  const data=await api('logs',{query});if(request!==logView.request||page!=='logs'||!user)return;
+  logView.rows=data.map(parseLog).sort((a,b)=>b.ts-a.ts);logView.updated=Date.now();
+ }catch(error){if(request===logView.request)logView.error=error.message}
+ finally{if(request===logView.request){logView.busy=false;if(page==='logs'&&user){logsPanel();scheduleLogs()}}}
+}
+
 async function loadPage(id){
+ if(id==='logs'){logsPanel();await fetchLogs();return}
  const data=await api(id);if(page!==id)return;
  if(id==='monitor'){
   const tables=data.tables.filter(v=>v.table).map(v=>`<tr><td>${esc(v.table.family)}</td><td>${esc(v.table.name)}</td><td>${v.table.family==='inet'&&v.table.name===data.managed_table?'RunFW':'Externa'}</td></tr>`).join('');
@@ -635,23 +774,6 @@ async function loadPage(id){
   $('#view').innerHTML=`<section class="panel"><div class="bar"><h2>Contadores de la tabla gestionada</h2></div>${table(['Cadena','Regla','Paquetes','Bytes'],counts)}${counts?'':empty('Sin contadores','Se muestran al aplicar reglas.')}</section>
   <section class="panel"><div class="bar"><h2>Tablas del kernel</h2></div>${table(['Familia','Tabla','Gestión'],tables)}</section>
   <details class="panel pad"><summary>JSON activo${data.managed_table?' de inet '+esc(data.managed_table):''}</summary><pre>${esc(JSON.stringify(data.table,null,2))}</pre></details>`;return
- }
- if(id==='logs'){
-  const rules=[...(state?.previous?.rules||[]),...(state?.active?.rules||[]),...(state?.pending?.next?.rules||[])];
-  const names=new Map(rules.map(r=>[r.id,r.name]));
-  const rows=data.map(([ts,msg])=>{
-   const [prefix,...parts]=msg.split(/\s+/);
-   const [,rule,action]=prefix.split(':');
-   if(logRule&&rule!==logRule)return '';
-   const fields=Object.fromEntries(parts.filter(part=>part.includes('=')).map(part=>part.split('=')));
-   const service=[fields.PROTO,fields.DPT].filter(Boolean).join(' / ');
-   const cells=[date(ts/1e6),fields.IN||'—',fields.OUT||'—',fields.SRC,fields.DST,service,action,names.get(rule)||rule];
-   return `<tr>${cells.map(value=>`<td>${esc(value)}</td>`).join('')}<td><details><summary>Evento</summary><code>${esc(msg)}</code></details></td></tr>`
-  }).join('');
-  $('#view').innerHTML=`<section class="panel"><div class="bar row"><h3>Journal · 24 horas · últimos 200 eventos</h3>
-   <div class="actions">${logRule?button('page:logs','Todas las reglas','close'):''}${search('events','IP, puerto, regla…')}</div></div>
-   ${table(['Hora','Entrada','Salida','Origen','Destino','Servicio','Acción','Regla','Detalles'],rows,'events')}
-   ${rows?'':empty('Sin eventos','Comprueba el permiso de lectura y el registro en las reglas.','logs')}</section>`;return
  }
  if(id==='history'){
   const rows=data.map(([ts,actor,event])=>`<tr><td>${date(ts)}</td><td>${esc(actor)}</td><td>${esc(event)}</td></tr>`).join('');
@@ -705,6 +827,25 @@ async function action(op,arg){
  }
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
+ if(op==='logClear'){logView.filters=[];logRule='';logView.query='';$('#log-query').value='';logResults();return}
+ if(op==='logRefresh'){readLogControls();await fetchLogs();return}
+ if(op==='logAuto'){readLogControls();logView.auto=!logView.auto;logsPanel();scheduleLogs();return}
+ if(op==='logRuleClear'){logRule='';logResults();return}
+ if(op==='logRemove'){logView.filters.splice(Number(arg),1);logResults();return}
+ if(op==='logDetailClear'){logView.selected='';logResults();return}
+ if(op==='logObject'){
+  const o=draft.objects[Number(arg)];if(!o)return;
+  const field=isAddress(o)?logView.target:'service';
+  if(!logView.filters.some(f=>f.id===o.id&&f.field===field))logView.filters.push({id:o.id,field});
+  logResults();return;
+ }
+ if(op==='logField'){const input=$('#log-query');input.value+=(input.value?' ':'')+arg+':';input.focus();logView.query=input.value;return}
+ if(op==='logFrom'){
+  const event=logView.rows.find(e=>e.ts+'|'+e.msg===logView.selected);if(!event)return;
+  if(arg==='rule')logRule=event.rule;
+  else {const value=arg==='src'?event.SRC:event.DST;if(value){logView.query+=(logView.query?' ':'')+arg+':'+value;$('#log-query').value=logView.query}}
+  logResults();return;
+ }
  if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
  if(op==='refresh'){if(['logs','history','monitor','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
  if(op==='page'){logRule='';page=arg;render();return}
@@ -740,7 +881,7 @@ async function action(op,arg){
    draft.drop_by_default=Object.keys(o).filter(k=>o[k]==='drop');changed()
   });return
  }
- if(op==='explorer'){explorer=!explorer;policy();return}
+ if(op==='explorer'){explorer=!explorer;if(page==='logs')logsPanel();else policy();return}
  if(op==='object'){editObject(i);return}
  if(op==='rule'){editRule(i);return}
  if(op==='uses'){
@@ -794,6 +935,7 @@ document.addEventListener('click',e=>{
  if(openPicker&&!openPicker.closest('[data-operand]').contains(e.target))closePicker(ruleEditor);
  const btn=e.target.closest('button[data-op]');
  if(btn){action(...btn.dataset.op.split(':')).catch(e=>notice(e.message));return}
+ const eventRow=e.target.closest('[data-log]');if(eventRow){logView.selected=eventRow.dataset.log;logResults();return}
  const row=e.target.closest('[data-row]');
  if(row){
   selected=draft.rules[row.dataset.row].id;
@@ -907,6 +1049,8 @@ document.addEventListener('dragend',()=>{
  document.querySelectorAll('tr.dragging,tr.drag-over').forEach(el=>el.classList.remove('dragging','drag-over'));
 });
 document.addEventListener('keydown',e=>{
+ if(page==='logs'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();$('#log-query')?.focus();return}
+ if(e.target.matches('[data-log]')&&['Enter',' '].includes(e.key)){e.preventDefault();logView.selected=e.target.dataset.log;logResults();return}
  if(e.key==='Escape'&&ruleEditor?.isConnected&&!dlg.open){
   e.preventDefault();
   if(ruleEditor.querySelector('[aria-expanded="true"]'))closePicker(ruleEditor,true);

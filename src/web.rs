@@ -333,10 +333,16 @@ async fn request(
             json!({})
         }
         "logs" => {
-            if app.socket.is_some() {
-                crate::journal::read().await?
+            let query = if let Some(query) = v.get("query") {
+                serde_json::from_value::<crate::journal::Query>(query.clone())?
             } else {
-                crate::journal::logs().await?
+                crate::journal::Query::default()
+            };
+            query.validate()?;
+            if app.socket.is_some() {
+                crate::journal::read(&query).await?
+            } else {
+                crate::journal::logs(&query).await?
             }
         }
         "monitor" | "state" | "external_policy" | "preview" | "update" | "discard" | "apply" | "revert" | "confirm"

@@ -1,4 +1,5 @@
 use crate::{Result, engine, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{
@@ -9,47 +10,111 @@ use tokio::{
 
 const SOCKET: &str = "/run/runfw-journal/reader.sock";
 
-// The reader accepts no query arguments. The Web process cannot ask for arbitrary entries.
+// Only bounded timestamps and result counts cross the journal privilege boundary.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Query {
+    pub since: Option<u64>,
+    pub until: Option<u64>,
+    pub limit: usize,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            since: Some(crate::now().saturating_sub(86400)),
+            until: None,
+            limit: 200,
+        }
+    }
+}
+
+impl Query {
+    pub fn validate(&self) -> Result<()> {
+        ensure(
+            (1..=500).contains(&self.limit),
+            "El límite debe estar entre 1 y 500",
+        )?;
+        ensure(
+            self.since
+                .into_iter()
+                .chain(self.until)
+                .all(|t| t <= 253402300799),
+            "Fecha inválida",
+        )?;
+        ensure(
+            !matches!((self.since, self.until), (Some(a), Some(b)) if a > b),
+            "El inicio debe ser anterior al final",
+        )
+    }
+}
+
 pub async fn serve() -> Result<()> {
     let listener = engine::bind(std::path::Path::new(SOCKET))?;
     loop {
         let (mut client, _) = listener.accept().await?;
-        if let Ok(rows) = logs().await {
+        let mut buf = Vec::new();
+        if !matches!(
+            timeout(
+                Duration::from_secs(2),
+                (&mut client).take(4097).read_to_end(&mut buf)
+            )
+            .await,
+            Ok(Ok(_))
+        ) || buf.len() > 4096
+        {
+            continue;
+        }
+        let Ok(query) = serde_json::from_slice::<Query>(&buf) else {
+            continue;
+        };
+        if query.validate().is_err() {
+            continue;
+        }
+        if let Ok(rows) = logs(&query).await {
             let bytes = serde_json::to_vec(&rows)?;
             let _ = timeout(Duration::from_secs(2), client.write_all(&bytes)).await;
         }
     }
 }
 
-pub async fn read() -> Result<Value> {
+pub async fn read(query: &Query) -> Result<Value> {
     let mut buf = Vec::new();
-    let mut stream = UnixStream::connect(SOCKET).await?.take(2_000_001);
+    query.validate()?;
+    let mut socket = UnixStream::connect(SOCKET).await?;
+    socket.write_all(&serde_json::to_vec(query)?).await?;
+    socket.shutdown().await?;
+    let mut stream = socket.take(3_000_001);
     timeout(Duration::from_secs(12), stream.read_to_end(&mut buf)).await??;
     ensure(
-        !buf.is_empty() && buf.len() <= 2_000_000,
+        !buf.is_empty() && buf.len() <= 3_000_000,
         "No se pudo consultar el journal",
     )?;
     Ok(serde_json::from_slice(&buf)?)
 }
 
-pub async fn logs() -> Result<Value> {
-    let data = engine::output(
-        "/usr/bin/journalctl",
-        &[
-            "--no-pager",
-            "-q",
-            "-o",
-            "json",
-            "--output-fields=MESSAGE",
-            "--grep=^RunFW:",
-            "--since=-24h",
-            "-n",
-            "200",
-            "_TRANSPORT=kernel",
-        ],
-        vec![],
-    )
-    .await?;
+pub async fn logs(query: &Query) -> Result<Value> {
+    query.validate()?;
+    let mut args = vec![
+        "--no-pager".to_owned(),
+        "-q".into(),
+        "-o".into(),
+        "json".into(),
+        "--output-fields=MESSAGE".into(),
+        "--grep=^RunFW:".into(),
+        "--reverse".into(),
+        "-n".into(),
+        query.limit.to_string(),
+        "_TRANSPORT=kernel".into(),
+    ];
+    if let Some(since) = query.since {
+        args.push(format!("--since=@{since}"));
+    }
+    if let Some(until) = query.until {
+        args.push(format!("--until=@{until}"));
+    }
+    let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let data = engine::output("/usr/bin/journalctl", &refs, vec![]).await?;
     let rows = data
         .split(|b| *b == b'\n')
         .filter_map(|line| {
@@ -62,4 +127,56 @@ pub async fn logs() -> Result<Value> {
         })
         .collect::<Vec<_>>();
     Ok(json!(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_journal_query() {
+        assert!(Query::default().validate().is_ok());
+        assert!(
+            Query {
+                since: None,
+                until: None,
+                limit: 500
+            }
+            .validate()
+            .is_ok()
+        );
+        for query in [
+            Query {
+                since: Some(20),
+                until: Some(10),
+                limit: 200,
+            },
+            Query {
+                since: None,
+                until: None,
+                limit: 501,
+            },
+            Query {
+                since: None,
+                until: None,
+                limit: 0,
+            },
+            Query {
+                since: Some(u64::MAX),
+                until: None,
+                limit: 200,
+            },
+        ] {
+            assert!(query.validate().is_err());
+        }
+        assert!(
+            serde_json::from_str::<Query>(
+                r#"{"since":null,"until":null,"limit":200,"grep":"other"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Query>(r#"{"since":"--all","until":null,"limit":200}"#).is_err()
+        );
+    }
 }
