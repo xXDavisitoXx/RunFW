@@ -34,7 +34,7 @@ const button=(id,label,k='',cls='',disabled=false,title=label)=>`<button type="b
 const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
 const input=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const select=(key,label,values,current)=>`<label>${label}<select name="${key}">${values.map(v=>{const [key,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${current===key?'selected':''}>${esc(label)}</option>`}).join('')}</select></label>`;
-const chainInfo={input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',prerouting:'Antes de decidir el destino del tráfico',postrouting:'Después de decidir el destino del tráfico'};
+const chainInfo={prerouting:'Antes de decidir el destino del tráfico',input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',postrouting:'Después de decidir el destino del tráfico'};
 const portProtocols=[['tcp','TCP'],['udp','UDP'],['sctp','SCTP · señalización telefónica'],['dccp','DCCP · multimedia']];
 const networkProtocols=[['icmp','ICMP · ping, traceroute y errores'],['igmp','IGMP · multicast'],['esp','ESP · IPsec'],['ah','AH · IPsec'],['gre','GRE · túneles'],['ipip','IPIP · túneles']];
 const tcpFlags=[['fin','Fin de transmisión'],['syn','Inicia conexión'],['rst','Reinicia conexión'],['psh','Entrega datos a la aplicación'],['ack','Confirma recepción'],['urg','Datos urgentes'],['ece','Notificación de congestión'],['cwr','Ventana de congestión reducida']];
@@ -187,27 +187,29 @@ function render(){
 function explorerPanel(){
  return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
 }
+const isNatRule=rule=>['dnat','snat','masquerade'].includes(rule.action);
+
 function policy(){
  const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
  if(tab==='external'){
   $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><section class="panel">${tabs}<div class="row bar"><h3>Reglas activas de nftables</h3>${mini('explorer','panel','Explorer')}</div>${externalPolicy()}</section>${explorer?explorerPanel():''}</div>`;
   return;
  }
- const hooks=tab==='filter'?['input','forward','output']:['prerouting','postrouting'];
- const list=draft.rules.map((r,i)=>({...r,i,origin:ruleOrigin(r)}));
+ const hooks=tab==='filter'?Object.keys(chainInfo):['prerouting','postrouting'];
+ const list=draft.rules.map((r,i)=>({...r,i,origin:ruleOrigin(r)})).filter(r=>isNatRule(r)===(tab==='nat'));
  const discovered=tab==='filter'?existingRules():[];
  const sources=new Map(discovered.filter(entry=>entry.candidate).map(({rule,candidate})=>[candidate.id,`${rule.family} ${rule.table} / ${rule.chain}`]));
  const unsupported=new Map();
  for(const entry of discovered){
-  if(entry.template||entry.candidate||!hooks.includes(entry.rule.chain))continue;
-  if(!unsupported.has(entry.rule.chain))unsupported.set(entry.rule.chain,[]);
-  unsupported.get(entry.rule.chain).push(entry);
+  if(entry.template||entry.candidate||!hooks.includes(entry.filterHook))continue;
+  if(!unsupported.has(entry.filterHook))unsupported.set(entry.filterHook,[]);
+  unsupported.get(entry.filterHook).push(entry);
  }
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
-  return count?`<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join(''):'';
+  return `<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join('');
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -215,7 +217,7 @@ function policy(){
  <div class="row bar"><div class="actions">${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
- <div class="bar muted">Default Rule · ${['input','forward','output'].map(c=>c+' '+(draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
+ <div class="bar muted">Default Rule · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
  <section class="panel rule-details"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">${r.family?`Familia: ${r.family==='ip'?'IPv4':'IPv6'} · `: ''}Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
  if(ruleEditor)$('#rule-editor-slot').append(ruleEditor);
@@ -223,11 +225,14 @@ function policy(){
 function existingRules(external=state?.external){
  if(!external)return [];
  const templates=new Map((state.default_policy?.rules||[]).map(rule=>['runfw-'+rule.id,rule]));
+ const chains=new Map(external.nftables.flatMap(({chain})=>chain?[[JSON.stringify([chain.family,chain.table,chain.name]),chain]]:[]));
  return external.nftables.flatMap(({rule},index)=>{
   if(!rule)return [];
   const known=rule.family==='inet'&&external.runfw_tables?.includes(rule.table)&&templates.get(rule.comment);
   const template=known?.chain===rule.chain?known:null;
-  return [{rule,index,template,candidate:external.candidates?.[index]}];
+  const chain=chains.get(JSON.stringify([rule.family,rule.table,rule.chain]));
+  const filterHook=chain?.type==='nat'?null:chain?.hook||rule.chain;
+  return [{rule,index,template,filterHook,candidate:external.candidates?.[index]}];
  });
 }
 function externalPolicy(){
@@ -411,6 +416,8 @@ function editRule(i){
   return;
  }
  const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:tab==='nat'?'prerouting':'input'};
+ const natEditor=i===undefined?tab==='nat':isNatRule(item);
+ const editorHooks=natEditor?['prerouting','postrouting']:Object.keys(chainInfo);
  const editable=edit()&&!managedWebRule(item);
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
@@ -422,7 +429,7 @@ function editRule(i){
  <fieldset class="rule-fields pad" ${editable?'':'disabled'}>
   <div class="rule-grid">
    ${input('name','Nombre',item.name,'text','required maxlength="80"')}
-   <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${Object.keys(chainInfo).map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${Object.entries(chainInfo).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
+   <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
    ${item.family?`<label>Familia IP<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
    ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
    ${operandField('src','Origen',item.src,editable)}
@@ -479,9 +486,11 @@ function editRule(i){
  document.addEventListener('click',closeCtMenu);
  [ctAny,ctNone,...ctOptions].forEach(option=>option.onchange=updateCt);updateCt();
  function updateAction(){
-  const allowed=chain.value==='prerouting'?['dnat']:chain.value==='postrouting'?['snat','masquerade']:['accept','drop','reject'];
+  const allowed=natEditor?(chain.value==='prerouting'?['dnat']:['snat','masquerade']):(['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject']);
   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
   if(!allowed.includes(act.value))act.value=allowed[0];
+  if(!['snat','dnat'].includes(act.value))target.value='';
+  for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable)field.value='';}
   target.closest('[data-nat-target]').hidden=!['snat','dnat'].includes(act.value);
  }
  chain.onchange=act.onchange=updateAction;
@@ -628,7 +637,7 @@ function editRule(i){
    ruleEditor=null;
    draft=copy;
    selected=item.id;
-   tab=['prerouting','postrouting'].includes(record.chain)?'nat':'filter';
+   tab=isNatRule(record)?'nat':'filter';
    changed();
    const index=draft.rules.findIndex(r=>r.id===item.id);
    $(`[data-op="rule:${index}"]`)?.focus();
@@ -926,7 +935,7 @@ async function action(op,arg){
   return;
  }
  if(op==='defaults'){
-  modal('Default Rule','<p>Decisión para los paquetes que no coinciden con ninguna regla de la cadena.</p>'+['input','forward','output'].map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?'Guardar':null,async o=>{
+  modal('Default Rule','<p>Decisión para los paquetes que no coinciden con ninguna regla de la cadena.</p>'+Object.keys(chainInfo).map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?'Guardar':null,async o=>{
    draft.drop_by_default=Object.keys(o).filter(k=>o[k]==='drop');changed()
   });return
  }
@@ -950,7 +959,7 @@ async function action(op,arg){
  }
  if(op==='up'||op==='down'){
   const list=draft.rules,dir=op==='up'?-1:1;let j=i+dir;
-  while(list[j]&&list[j].chain!==list[i].chain)j+=dir;
+  while(list[j]&&(list[j].chain!==list[i].chain||isNatRule(list[j])!==isNatRule(list[i])))j+=dir;
   if(list[j]){[list[i],list[j]]=[list[j],list[i]];changed()}return
  }
  if(op==='preview'){modal('Lote JSON previsto',`<pre>${esc(JSON.stringify(await api('preview',{policy:draft}),null,2))}</pre>`);return}

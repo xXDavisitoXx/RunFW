@@ -18,7 +18,7 @@ El validador comprueba, entre otros aspectos:
 - iconos y colores admitidos;
 - referencias a objetos y grupos existentes;
 - ciclos, tipos incompatibles y límites de expansión de grupos;
-- cadenas base válidas (`input`, `forward` y `output`);
+- cadenas base válidas (`prerouting`, `input`, `forward`, `output` y `postrouting`);
 - familias IP válidas (`ip` o `ip6`);
 - estados de conexión válidos y sin duplicados;
 - flags TCP válidas, sin duplicados y compatibles con servicios exclusivamente TCP;
@@ -62,3 +62,11 @@ Al crear o editar una regla, el desplegable **Flags** aparece con TCP o con un o
 La propiedad opcional `tcp_flags` guarda la selección como una lista de nombres en minúsculas. Se compara la combinación completa: `["syn", "ack"]` equivale a `tcp flags == syn,ack`; las demás flags deben estar desactivadas. Sin selección no se añade ninguna condición de flags. También se puede filtrar por flags sin restringir el puerto: en ese caso la regla se limita a TCP.
 
 Este selector no permite máscaras ni representar una coincidencia NULL (todas las flags a cero).
+
+## Filtrado en PREROUTING y POSTROUTING
+
+Access Control muestra los cinco hooks en orden: PREROUTING, INPUT, FORWARD, OUTPUT y POSTROUTING, incluso sin reglas. En PREROUTING y POSTROUTING se admiten `accept` y `drop`; `reject` se limita a INPUT, FORWARD y OUTPUT. El selector **Cadenas** permite configurar `accept` o `drop` por defecto para los cinco hooks mediante `drop_by_default`.
+
+La propiedad `chain` sigue indicando el hook. El motor envía las reglas `accept`/`drop` de routing a cadenas de tipo `filter` independientes, llamadas `prerouting_filter` y `postrouting_filter`, con prioridad 0. Así se evalúan todos los paquetes. PREROUTING se filtra después de DNAT (prioridad -100) y POSTROUTING antes de SNAT (prioridad 100). Ambas cadenas nuevas aceptan por defecto salvo configuración explícita.
+
+Las reglas DNAT, SNAT y masquerade siguen en la pestaña NAT y conservan sus cadenas y prioridades anteriores. Las cadenas NAT mantienen política `accept`, independiente de `drop_by_default`. En PREROUTING solo hay interfaz de entrada; en POSTROUTING solo hay interfaz de salida.

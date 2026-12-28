@@ -18,7 +18,7 @@ pub fn candidates(rows: &[Value], template: &Policy, target_table: &str) -> BTre
             let hook = chain["hook"].as_str()?;
             if chain["type"] == "filter"
                 && chain["prio"] == 0
-                && matches!(hook, "input" | "forward" | "output")
+                && matches!(hook, "prerouting" | "input" | "forward" | "output" | "postrouting")
             {
                 Some((identity(chain, "table", "name")?, hook))
             } else {
@@ -257,6 +257,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn imports_routing_filter_hooks_but_not_nat() {
+        let mut rows = vec![];
+        for (name, hook, ty, prio) in [
+            ("before", "prerouting", "filter", 0),
+            ("after", "postrouting", "filter", 0),
+            ("nat", "prerouting", "nat", -100),
+        ] {
+            rows.push(json!({"chain":{"family":"inet","table":"legacy","name":name,"hook":hook,"type":ty,"prio":prio}}));
+            rows.push(json!({"rule":{"family":"inet","table":"legacy","chain":name,"expr":[{"drop":null}]}}));
+        }
+        let found = candidates(&rows, &Policy::default(), "managed");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[&1].chain, "prerouting");
+        assert_eq!(found[&3].chain, "postrouting");
+    }
+
+    #[test]
     fn imports_previous_runfw_tcp_udp_rule() {
         let native = json!({
             "family":"inet", "table":"runfw", "chain":"input", "handle":4,
@@ -283,7 +300,7 @@ mod tests {
         }
         .compile("runfw_managed", false)
         .unwrap();
-        let expressions = &compiled["nftables"][6]["add"]["rule"]["expr"];
+        let expressions = &compiled["nftables"][8]["add"]["rule"]["expr"];
         assert!(expressions.as_array().unwrap().contains(&native["expr"][0]));
         assert!(expressions.as_array().unwrap().contains(&native["expr"][1]));
     }

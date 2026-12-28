@@ -796,7 +796,7 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
 mod tests {
     use super::*;
     fn sample() -> Policy {
-        let rules=[("input","accept","lan","web",""),("forward","drop","","",""),("output","reject","","",""),("prerouting","dnat","lan","","192.0.2.2"),("postrouting","masquerade","","",""),("postrouting","snat","lan","","192.0.2.3"),("input","accept","v6","","")].into_iter().enumerate().map(|(i,(hook,action,src,service,target))|
+        let rules=[("input","accept","lan","web",""),("forward","drop","","",""),("output","reject","","",""),("prerouting","dnat","lan","","192.0.2.2"),("postrouting","masquerade","","",""),("postrouting","snat","lan","","192.0.2.3"),("input","accept","v6","",""),("prerouting","drop","lan","web",""),("postrouting","accept","v6","","")].into_iter().enumerate().map(|(i,(hook,action,src,service,target))|
             json!({"name":"Prueba","ct":if i==0{"established,related"}else{"new"},"negate":if i==0{vec!["dport"]}else{vec![]},"id":format!("rule-{i}"),"chain":hook,"src":src,"dst":"","service":service,"input":"","output":"","action":action,"target":target,"enabled":true,"log":true,"comment":""})).collect::<Vec<_>>();
         serde_json::from_value(json!({"drop_by_default":["forward"],"objects":[
             {"id":"lan","name":"LAN","kind":"address","value":"192.0.2.0/24,198.51.100.1","comment":""},

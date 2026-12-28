@@ -368,11 +368,11 @@ impl Policy {
             "Demasiadas reglas u objetos",
         )?;
         ensure(
-            self.drop_by_default.len() <= 3
+            self.drop_by_default.len() <= 5
                 && self
                     .drop_by_default
                     .iter()
-                    .all(|hook| matches!(hook.as_str(), "input" | "forward" | "output")),
+                    .all(|hook| matches!(hook.as_str(), "prerouting" | "input" | "forward" | "output" | "postrouting")),
             "Cadena base inválida",
         )?;
         let mut ids = HashSet::new();
@@ -416,19 +416,21 @@ impl Policy {
             commands.push(delete_table(table));
         }
         commands.push(json!({"create":{"table":{"family":"inet","name":table}}}));
-        for (hook, ty, prio) in [
-            ("input", "filter", 0),
-            ("forward", "filter", 0),
-            ("output", "filter", 0),
-            ("prerouting", "nat", -100),
-            ("postrouting", "nat", 100),
+        for (name, hook, ty, prio) in [
+            ("input", "input", "filter", 0),
+            ("forward", "forward", "filter", 0),
+            ("output", "output", "filter", 0),
+            ("prerouting", "prerouting", "nat", -100),
+            ("postrouting", "postrouting", "nat", 100),
+            ("prerouting_filter", "prerouting", "filter", 0),
+            ("postrouting_filter", "postrouting", "filter", 0),
         ] {
-            let policy = if self.drop_by_default.iter().any(|c| c == hook) {
+            let policy = if ty == "filter" && self.drop_by_default.iter().any(|c| c == hook) {
                 "drop"
             } else {
                 "accept"
             };
-            commands.push(json!({"add":{"chain":{"family":"inet","table":table,"name":hook,"type":ty,"hook":hook,"prio":prio,"policy":policy}}}));
+            commands.push(json!({"add":{"chain":{"family":"inet","table":table,"name":name,"type":ty,"hook":hook,"prio":prio,"policy":policy}}}));
         }
         let mut size = 0;
         for r in &self.rules {
@@ -628,6 +630,7 @@ impl Policy {
             let act = r.action.as_str();
             let verdict = match (hook, act) {
                 ("input" | "forward" | "output", "accept" | "drop" | "reject")
+                | ("prerouting" | "postrouting", "accept" | "drop")
                 | ("postrouting", "masquerade") => {
                     ensure(r.target.is_empty(), "Destino NAT innecesario")?;
                     json!({(act):null})
@@ -681,12 +684,67 @@ impl Rule {
 }
 
 fn rule(table: &str, r: &Rule, expr: Vec<Value>) -> Value {
-    json!({"add":{"rule":{"family":"inet","table":table,"chain":r.chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
+    // Keep existing NAT chain names; filtering must run for every packet.
+    let chain = match (r.chain.as_str(), r.action.as_str()) {
+        ("prerouting", "accept" | "drop") => "prerouting_filter",
+        ("postrouting", "accept" | "drop") => "postrouting_filter",
+        _ => &r.chain,
+    };
+    json!({"add":{"rule":{"family":"inet","table":table,"chain":chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn routing_filters_are_separate_from_nat_and_validate_hooks() {
+        let mut policy = Policy::default();
+        policy.drop_by_default = ["prerouting", "input", "forward", "output", "postrouting"].map(String::from).to_vec();
+        for (hook, action) in [("prerouting", "accept"), ("postrouting", "drop"), ("postrouting", "masquerade")] {
+            let mut r = Rule::allow(&format!("{hook}-{action}"), "Routing", hook);
+            r.action = action.into();
+            r.log = true;
+            r.ct = "established,related".into();
+            policy.rules.push(r);
+        }
+        let restored: Policy = serde_json::from_value(serde_json::to_value(&policy).unwrap()).unwrap();
+        assert_eq!(restored, policy);
+        let compiled = restored.compile(DEFAULT_TABLE, false).unwrap();
+        let rows = compiled["nftables"].as_array().unwrap();
+        for (name, hook, ty, priority, verdict) in [
+            ("prerouting_filter", "prerouting", "filter", 0, "drop"),
+            ("postrouting_filter", "postrouting", "filter", 0, "drop"),
+            ("prerouting", "prerouting", "nat", -100, "accept"),
+            ("postrouting", "postrouting", "nat", 100, "accept"),
+        ] {
+            let chain = &rows.iter().find(|row| row["add"]["chain"]["name"] == name).unwrap()["add"]["chain"];
+            assert_eq!(chain["hook"], hook);
+            assert_eq!(chain["type"], ty);
+            assert_eq!(chain["prio"], priority);
+            assert_eq!(chain["policy"], verdict);
+        }
+        for (id, chain) in [("prerouting-accept", "prerouting_filter"), ("postrouting-drop", "postrouting_filter"), ("postrouting-masquerade", "postrouting")] {
+            let rules: Vec<_> = rows.iter().filter(|row| row["add"]["rule"]["comment"] == format!("runfw-{id}")).collect();
+            assert_eq!(rules.len(), 2); // Logging and verdict share the destination chain.
+            assert!(rules.iter().all(|row| row["add"]["rule"]["chain"] == chain));
+        }
+        for index in [0, 1] {
+            policy.rules[index].action = "reject".into();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+            policy.rules[index].action = "drop".into();
+            let field = if index == 0 { &mut policy.rules[index].output } else { &mut policy.rules[index].input };
+            *field = "eth0".into();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+            policy.rules[index].input.clear();
+            policy.rules[index].output.clear();
+        }
+        policy.rules[0].target = "192.0.2.1".into();
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+        policy.rules[0].target.clear();
+        policy.drop_by_default = vec!["unknown".into()];
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+    }
+
     #[test]
     fn objects() {
         assert!(addresses("192.0.2.0/24, 10.1.1.1").is_ok());
@@ -737,7 +795,7 @@ mod tests {
     fn nested_groups_compile_and_follow_member_changes() {
         let mut policy = grouped_policy();
         let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
-        let expr = compiled["nftables"][6]["add"]["rule"]["expr"]
+        let expr = compiled["nftables"][8]["add"]["rule"]["expr"]
             .as_array()
             .unwrap();
         assert_eq!(
@@ -760,7 +818,7 @@ mod tests {
         policy.objects[0].value = "203.0.113.10".into();
         policy.rules[0].negate = vec!["saddr".into(), "dport".into()];
         let changed = policy.compile(DEFAULT_TABLE, false).unwrap();
-        let expr = &changed["nftables"][6]["add"]["rule"]["expr"];
+        let expr = &changed["nftables"][8]["add"]["rule"]["expr"];
         assert_eq!(expr[0]["match"]["right"]["set"][0], "203.0.113.10");
         assert_eq!(expr[0]["match"]["op"], "!=");
         assert_eq!(expr[2]["match"]["op"], "!=");
@@ -795,7 +853,7 @@ mod tests {
         let saved = serde_json::to_value(&policy).unwrap();
         let restored: Policy = serde_json::from_value(saved).unwrap();
         let compiled = restored.compile(DEFAULT_TABLE, false).unwrap();
-        assert_eq!(compiled["nftables"][6]["add"]["rule"]["expr"][0]["match"]["right"]["set"].as_array().unwrap().len(),3);
+        assert_eq!(compiled["nftables"][8]["add"]["rule"]["expr"][0]["match"]["right"]["set"].as_array().unwrap().len(),3);
         policy.rules[0].src = Operand::Multiple(vec![Operand::Reference("web".into())]);
         assert!(policy.compile(DEFAULT_TABLE, false).is_err());
     }
@@ -947,13 +1005,13 @@ mod tests {
         assert_eq!(restored, policy);
         let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
         // Both the logging and verdict rules must carry the same TCP and flags constraints.
-        for index in [6, 7] {
+        for index in [8, 9] {
             let expr = compiled["nftables"][index]["add"]["rule"]["expr"].as_array().unwrap();
             assert_eq!(expr[0], matches(json!({"meta":{"key":"l4proto"}}), json!("tcp")));
             assert_eq!(expr[1], matches(json!({"payload":{"protocol":"tcp","field":"flags"}}), json!(18)));
         }
         policy.rules[0].tcp_flags = ["fin", "syn", "rst", "psh", "ack", "urg", "ece", "cwr"].map(String::from).to_vec();
-        assert_eq!(policy.compile(DEFAULT_TABLE, false).unwrap()["nftables"][6]["add"]["rule"]["expr"][1]["match"]["right"], 255);
+        assert_eq!(policy.compile(DEFAULT_TABLE, false).unwrap()["nftables"][8]["add"]["rule"]["expr"][1]["match"]["right"], 255);
         for flags in [vec!["syn", "syn"], vec!["unknown"], vec!["SYN"]] {
             policy.rules[0].tcp_flags = flags.into_iter().map(String::from).collect();
             assert!(policy.compile(DEFAULT_TABLE, false).is_err());
@@ -1011,7 +1069,7 @@ mod tests {
 
         policy.rules[0].negate.push("dport".into());
         let negated = policy.compile(DEFAULT_TABLE, false).unwrap();
-        let expr = negated["nftables"][6]["add"]["rule"]["expr"]
+        let expr = negated["nftables"][8]["add"]["rule"]["expr"]
             .as_array()
             .unwrap();
         assert!(expr.contains(&json!({"match":{"op":"!=","left":{"payload":{"base":"th","offset":16,"len":16}},"right":53}})));
@@ -1051,9 +1109,9 @@ mod tests {
         let v = p.compile(DEFAULT_TABLE, true).unwrap();
         assert_eq!(v["nftables"][0], delete_table(DEFAULT_TABLE));
         let rules = v["nftables"].as_array().unwrap();
-        assert!(rules[7].to_string().contains("limit"));
-        assert!(!rules[8].to_string().contains("limit"));
-        assert!(rules[8].to_string().contains("drop"));
+        assert!(rules[9].to_string().contains("limit"));
+        assert!(!rules[10].to_string().contains("limit"));
+        assert!(rules[10].to_string().contains("drop"));
         p.rules[0].src = Operand::Reference("gone".into());
         assert!(p.compile(DEFAULT_TABLE, false).is_err());
     }
