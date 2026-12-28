@@ -435,7 +435,7 @@ function editRule(i){
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Puerto',item.service,editable)}
-   <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">Sin filtrar</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
+   <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">None</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
    ${['input','output'].map(name=>`<div class="interface-field" data-interface="${name}"><label>${name==='input'?'Interfaz de entrada':'Interfaz de salida'}</label><input type="hidden" name="${name}" value="${esc(item[name]||'')}"><details class="protocol-select"><summary class="protocol-toggle">Any</summary><div class="protocol-menu"></div></details></div>`).join('')}
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
    <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
@@ -495,7 +495,7 @@ function editRule(i){
  const {chain,action:act,target}=form.elements;
  const flagsField=form.querySelector('.tcp-flags-field'),flagsSelect=flagsField.querySelector('details'),flagOptions=[...flagsField.querySelectorAll('input')];
  function updateFlagSummary(){
-  flagsField.querySelector('summary').textContent=flagOptions.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'Sin filtrar';
+  flagsField.querySelector('summary').textContent=flagOptions.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'None';
   flagOptions.forEach(input=>input.closest('label').classList.toggle('selected',input.checked));
  }
  function tcpOnly(object,seen=new Set()){
