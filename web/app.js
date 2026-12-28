@@ -34,7 +34,7 @@ const button=(id,label,k='',cls='',disabled=false,title=label)=>`<button type="b
 const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
 const input=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const select=(key,label,values,current)=>`<label>${label}<select name="${key}">${values.map(v=>{const [key,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${current===key?'selected':''}>${esc(label)}</option>`}).join('')}</select></label>`;
-const chainInfo={prerouting:'Antes de decidir el destino del tráfico',input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico generado por el equipo',postrouting:'Después de decidir el destino del tráfico'};
+const chainInfo={prerouting:'Antes de decidir el destino del tráfico',input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico enviado por el equipo',postrouting:'Después de decidir la ruta, justo antes de salir del equipo'};
 const portProtocols=[['tcp','TCP'],['udp','UDP'],['sctp','SCTP · señalización telefónica'],['dccp','DCCP · multimedia']];
 const networkProtocols=[['icmp','ICMP · ping, traceroute y errores'],['igmp','IGMP · multicast'],['esp','ESP · IPsec'],['ah','AH · IPsec'],['gre','GRE · túneles'],['ipip','IPIP · túneles']];
 const tcpFlags=[['fin','Fin de transmisión'],['syn','Inicia conexión'],['rst','Reinicia conexión'],['psh','Entrega datos a la aplicación'],['ack','Confirma recepción'],['urg','Datos urgentes'],['ece','Notificación de congestión'],['cwr','Ventana de congestión reducida']];
