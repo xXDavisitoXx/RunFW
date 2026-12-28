@@ -244,7 +244,17 @@ window.addEventListener('error',event=>errors.push(event.message));
  editRule();form=ruleEditor;
  form.elements.name.value='Traducción';
  assert(form.elements.action.value==='dnat','NAT no selecciona DNAT');
- assert(form.querySelectorAll('.chain-option').length===5,'Cadenas incorrectas en el editor');
+ assert([...form.querySelectorAll('.chain-option')].map(option=>option.dataset.chain).join(',')==='prerouting,input,output,postrouting','Cadenas incorrectas en NAT');
+ for(const [hook,allowed] of [
+  ['input','snat'],
+  ['output','dnat,redirect'],
+  ['postrouting','snat,masquerade'],
+  ['prerouting','dnat,redirect']
+ ]){
+  form.querySelector(`[data-chain="${hook}"]`).click();
+  assert([...form.elements.action.options].map(option=>option.value).join(',')===allowed,'Acciones incorrectas en NAT '+hook);
+  assert(form.elements.action.value===allowed.split(',')[0],'Acción NAT incompatible al cambiar de cadena');
+ }
  form.elements.target.value='192.0.2.10';
  await form.onsubmit(new Event('submit',{cancelable:true}));
  assert(tab==='nat'&&document.querySelectorAll('#rules [data-row]').length===1,'NAT mezcla reglas de filtrado');
@@ -293,10 +303,12 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(form.elements.chain.value==='output'&&form.elements.action.value==='redirect'&&form.elements.target.value==='8080','Redirect se pierde al recargar o editar');
  form.querySelector('[data-chain="prerouting"]').click();
  assert(form.elements.action.value==='redirect'&&form.elements.target.value==='8080','Se pierde Redirect al pasar a otra cadena compatible');
- form.querySelector('[data-chain="forward"]').click();
- assert(form.elements.action.value==='accept'&&form.elements.target.value==='','Se conserva una acción NAT en Forward');
+ form.querySelector('[data-chain="postrouting"]').click();
+ assert(form.elements.action.value==='snat'&&form.elements.target.value==='','SNAT conserva el puerto local de Redirect');
+ form.elements.action.value='masquerade';
+ form.elements.action.dispatchEvent(new Event('change'));
  await form.onsubmit(new Event('submit',{cancelable:true}));
- assert(tab==='filter'&&draft.rules[redirectIndex].target==='','Editar la traducción como filtrado conserva el puerto local');
+ assert(tab==='nat'&&draft.rules[redirectIndex].action==='masquerade'&&draft.rules[redirectIndex].target==='','La edición debe guardar Masquerade en NAT sin destino');
  assert(!errors.length,errors.join('; '));
  document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);

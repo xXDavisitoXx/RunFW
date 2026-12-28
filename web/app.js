@@ -423,8 +423,10 @@ function editRule(i){
   ruleEditor.querySelector(edit()?'[name=name]':'[data-op=closeRule]').focus();
   return;
  }
- const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:tab==='nat'?'prerouting':'input'};
- const editorHooks=Object.keys(chainInfo);
+ const natEditor=tab==='nat';
+ const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:natEditor?'prerouting':'input'};
+ const editorHooks=Object.keys(natEditor?natActions:chainInfo);
+ const editorActions=natEditor?natActions[item.chain]:['accept','drop','reject','dnat','snat','masquerade','redirect'];
  const editable=edit()&&!managedWebRule(item);
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
@@ -438,7 +440,7 @@ function editRule(i){
    ${input('name','Nombre',item.name,'text','required maxlength="80"')}
    <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
    ${item.family?`<label>Familia IP<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
-   ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade','redirect'],item.action??(tab==='nat'?'dnat':'accept'))}
+   ${select('action','Acción',editorActions,item.action??editorActions[0])}
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Puerto',item.service,editable)}
@@ -540,11 +542,12 @@ function editRule(i){
  document.addEventListener('click',closeCtMenu);
  [ctAny,ctNone,...ctOptions].forEach(option=>option.onchange=updateCt);updateCt();
  function updateAction(){
-  const nat=natActions[chain.value]||[];
-  const filters=['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject'];
-  const allowed=[...filters,...nat];
-  for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
-  if(!allowed.includes(act.value))act.value='accept';
+  if(!natEditor){
+   const filters=['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject'];
+   const allowed=[...filters,...(natActions[chain.value]||[])];
+   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
+   if(!allowed.includes(act.value))act.value='accept';
+  }
   const kind=targetKind(act.value);
   if(kind!==previousTargetKind)target.value='';
   previousTargetKind=kind;
@@ -555,7 +558,16 @@ function editRule(i){
   for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable){field.value='';form.querySelector(`[data-interface="${field.name}"] details`).open=false;}}
   renderInterfaces();
  }
- chain.onchange=act.onchange=updateAction;
+ chain.onchange=()=>{
+  if(natEditor){
+   const current=act.value;
+   const actions=natActions[chain.value];
+   act.replaceChildren(...actions.map(action=>new Option(action,action)));
+   act.value=actions.includes(current)?current:actions[0];
+  }
+  updateAction();
+ };
+ act.onchange=updateAction;
  updateAction();
 
  for(const group of form.querySelectorAll('[data-operand]')){
