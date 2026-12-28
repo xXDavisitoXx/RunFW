@@ -1059,7 +1059,7 @@ document.addEventListener('pointerdown',e=>{
  const handle=e.target.closest('.col-resizer');
  if(!handle)return;
  if(e.detail>1)return;
- const table=handle.closest('table'),col=table?.querySelectorAll('col')[Number(handle.dataset.column)];
+ const header=handle.closest('th'),table=header?.closest('table'),col=table?.querySelectorAll('col')[header.cellIndex];
  if(!col)return;
  const width=col.getBoundingClientRect().width;
  if(!table.dataset.widthsInitialized){
@@ -1073,7 +1073,7 @@ document.addEventListener('pointerdown',e=>{
 document.addEventListener('dblclick',e=>{
  const handle=e.target.closest('.col-resizer');
  if(!handle)return;
- const table=handle.closest('table'),index=Number(handle.dataset.column),col=table?.querySelectorAll('col')[index];
+ const header=handle.closest('th'),table=header?.closest('table'),index=header?.cellIndex,col=table?.querySelectorAll('col')[index];
  if(!col)return;
  const cells=[...table.querySelectorAll(`tr > :nth-child(${index+1})`)];
  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
