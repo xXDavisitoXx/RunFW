@@ -52,14 +52,14 @@ const table=(fields,rows,id='')=>{
  if(id==='rules'&&widths[10]===undefined&&Object.keys(widths).length){widths=Object.fromEntries(Object.entries(widths).map(([i,w])=>[String(Number(i)>=3?Number(i)+1:Number(i)),w]))}
  const defaults=id==='rules'?[42,170,190,72,100,100,130,120,75,48,124]:fields.map(()=>130);
  let order=fields.map((_,i)=>i);
- if(id==='rules'){const saved=user?.preferences?.columnOrder||(()=>{try{return JSON.parse(localStorage.getItem('runfwPolicyColumnOrder')||'null')}catch{return null}})();if(Array.isArray(saved)&&saved.length===fields.length&&new Set(saved).size===fields.length&&saved.every(i=>Number.isInteger(i)&&i>=0&&i<fields.length))order=saved}
- const reorder=id==='rules';
+ if(id==='rules'||id==='events'){const preference=id==='rules'?'columnOrder':'eventsColumnOrder',storage=id==='rules'?'runfwPolicyColumnOrder':'runfwEventsColumnOrder';const saved=user?.preferences?.[preference]||(()=>{try{return JSON.parse(localStorage.getItem(storage)||'null')}catch{return null}})();if(Array.isArray(saved)&&saved.length===fields.length&&new Set(saved).size===fields.length&&saved.every(i=>Number.isInteger(i)&&i>=0&&i<fields.length))order=saved}
+ const reorder=id==='rules'||id==='events';
  const reorderRows=rows.replace(/(<tr[^>]*>)([\s\S]*?)(<\/tr>)/g,(whole,start,cells,end)=>{
-  if(!start.includes('data-row='))return whole;
+  if(!start.includes('data-row=')&&!start.includes('data-log='))return whole;
   const found=[...cells.matchAll(/<td data-col="(\d+)"[^>]*>[\s\S]*?<\/td>/g)],byIndex=new Map(found.map(m=>[Number(m[1]),m[0]]));
   return found.length===fields.length?start+order.map(i=>byIndex.get(i)).join('')+end:whole;
  });
- return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''} ${id==='events'&&logView.sortColumn===i?`aria-sort="${logView.sortDirection==='asc'?'ascending':'descending'}"`:''}>${id==='events'?`<button type="button" class="log-sort ${logView.sortColumn===i?'active':''}" data-op="logSort:${i}" aria-label="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}" title="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}"><span>${fields[i]}</span><span class="log-sort-arrow ${logView.sortColumn===i&&logView.sortDirection==='asc'?'ascending':''}" aria-hidden="true">▾</span></button>`:fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
+ return `<div class="scroll"><table class="resizable-table" data-table-id="${esc(id)}" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''} ${id==='events'&&logView.sortColumn===i?`aria-sort="${logView.sortDirection==='asc'?'ascending':'descending'}"`:''}>${id==='events'?`<button type="button" class="log-sort ${logView.sortColumn===i?'active':''}" data-op="logSort:${i}" aria-label="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}" title="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}"><span>${fields[i]}</span><span class="log-sort-arrow ${logView.sortColumn===i&&logView.sortDirection==='asc'?'ascending':''}" aria-hidden="true">▾</span></button>`:fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
@@ -752,7 +752,7 @@ function logResults(){
  const events=sortLogEvents(grouped?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&[...grouped.values()].every(group=>group.some(t=>logMatches(e,t,names)))):[],names);
  $('#log-count').textContent=`${events.length} de ${logView.rows.length} eventos recibidos`;
  $('#log-chips').innerHTML=logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'):'';
- const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td>${esc(date(e.ts))}</td><td><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td>${logEntity(e,'src')}</td><td>${logEntity(e,'dst')}</td><td>${logEntity(e,'service')}</td><td>${esc(e.SPT||'—')}</td><td>${esc(names.get(e.rule)||e.rule)}</td><td>${esc(e.IN||'—')}</td><td>${esc(e.OUT||'—')}</td></tr>`).join('');
+ const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td data-col="0">${esc(date(e.ts))}</td><td data-col="1"><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td data-col="2">${logEntity(e,'src')}</td><td data-col="3">${logEntity(e,'dst')}</td><td data-col="4">${logEntity(e,'service')}</td><td data-col="5">${esc(e.SPT||'—')}</td><td data-col="6">${esc(names.get(e.rule)||e.rule)}</td><td data-col="7">${esc(e.IN||'—')}</td><td data-col="8">${esc(e.OUT||'—')}</td></tr>`).join('');
  const scroll=$('#log-table .scroll'),top=scroll?.scrollTop||0,left=scroll?.scrollLeft||0;
  $('#log-table').innerHTML=table(['Hora','Acción','Origen','Destino','Servicio','Puerto origen','Regla','Entrada','Salida'],rows,'events')+(rows?'':empty('Sin coincidencias',logView.rows.length?'Ajusta los filtros o amplía el intervalo de tiempo.':'No hay eventos de reglas con «Registrar en el journal» en este intervalo.','logs'));
  $('#log-table .scroll').scrollTo(left,top);
@@ -857,8 +857,8 @@ async function action(op,arg){
  }
  if(op==='resetView'){
   user.preferences={...(user.preferences||{})};
-  delete user.preferences.columnOrder;delete user.preferences.columnWidths;delete user.preferences.theme;
-  try{localStorage.removeItem('runfwPolicyColumnOrder');for(const key of Object.keys(localStorage))if(key.startsWith('runfwTableWidths:'))localStorage.removeItem(key);localStorage.removeItem('runfwTheme')}catch{}
+  delete user.preferences.columnOrder;delete user.preferences.eventsColumnOrder;delete user.preferences.columnWidths;delete user.preferences.theme;
+  try{localStorage.removeItem('runfwPolicyColumnOrder');localStorage.removeItem('runfwEventsColumnOrder');for(const key of Object.keys(localStorage))if(key.startsWith('runfwTableWidths:'))localStorage.removeItem(key);localStorage.removeItem('runfwTheme')}catch{}
   document.documentElement.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
   savePreferences();policy();return
  }
@@ -1076,9 +1076,10 @@ document.addEventListener('drop',e=>{
   if(from!==to){
    const move=(parent,selector)=>{const items=[...parent.querySelectorAll(selector)],source=items.find(el=>Number(el.dataset.column)===from),target=items.find(el=>Number(el.dataset.column)===to);if(source&&target)parent.insertBefore(source,from<to?target.nextSibling:target)};
    move(table.querySelector('colgroup'),'col[data-column]');move(table.querySelector('thead tr'),'th[data-column]');
-   table.querySelectorAll('tbody tr[data-row]').forEach(row=>move(row,'td[data-col]'));
+   table.querySelectorAll('tbody tr[data-row],tbody tr[data-log]').forEach(row=>move(row,'td[data-col]'));
    const order=[...table.querySelectorAll('colgroup col')].map(col=>Number(col.dataset.column));
-   user.preferences={...(user.preferences||{}),columnOrder:order};try{localStorage.setItem('runfwPolicyColumnOrder',JSON.stringify(order))}catch{}savePreferences();
+   const events=table.querySelector('tbody')?.id==='events',preference=events?'eventsColumnOrder':'columnOrder',storage=events?'runfwEventsColumnOrder':'runfwPolicyColumnOrder';
+   user.preferences={...(user.preferences||{}),[preference]:order};try{localStorage.setItem(storage,JSON.stringify(order))}catch{}savePreferences();
   }
   table.querySelectorAll('th.column-drop-target,th.column-dragging').forEach(th=>th.classList.remove('column-drop-target','column-dragging'));draggedColumn=null;return;
  }
