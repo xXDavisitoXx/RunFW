@@ -6,7 +6,7 @@ use crate::{
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{net::IpAddr, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
+use std::{collections::HashMap, net::IpAddr, os::unix::fs::PermissionsExt, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -299,13 +299,43 @@ fn batch(table: &str, next: &Option<Policy>, exists: bool, tag: &str) -> Result<
     }
 }
 
+fn preserve_counters(batch: &mut Value, live: &Value) {
+    let mut previous = HashMap::new();
+    for row in live["nftables"].as_array().into_iter().flatten() {
+        let rule = &row["rule"];
+        if let (Some(comment), Some(counter)) = (
+            rule["comment"].as_str(),
+            rule["expr"].as_array().and_then(|expr| expr.iter().find_map(|e| e.get("counter"))),
+        ) {
+            previous.insert(comment, counter.clone());
+        }
+    }
+    for row in batch["nftables"].as_array_mut().into_iter().flatten() {
+        let Some(rule) = row.get_mut("add").and_then(|add| add.get_mut("rule")) else {
+            continue;
+        };
+        if let Some(comment) = rule["comment"].as_str()
+            && let Some(counter) = previous.get(comment)
+            && let Some(expr) = rule["expr"].as_array_mut()
+            && let Some(target) = expr.iter_mut().find(|e| e.get("counter").is_some())
+        {
+            target["counter"] = counter.clone();
+        }
+    }
+}
+
 async fn install(
     table: &str,
     next: &Option<Policy>,
     expected: &Option<Value>,
     tag: &str,
 ) -> Result<Option<Value>> {
-    let data = serde_json::to_vec(&batch(table, next, expected.is_some(), tag)?)?;
+    let mut commands = batch(table, next, expected.is_some(), tag)?;
+    if expected.is_some() && next.is_some() {
+        let live = nft(&["-j", "list", "table", "inet", table], vec![]).await?;
+        preserve_counters(&mut commands, &live);
+    }
+    let data = serde_json::to_vec(&commands)?;
     nft(&["-j", "-c", "-f", "-"], data.clone()).await?;
     ensure(&current(table).await? == expected, "Cambios externos detectados")?;
     nft(&["-j", "-f", "-"], data).await?;
@@ -802,6 +832,24 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applying_policy_keeps_matching_rule_counters() {
+        let live = json!({"nftables":[{"rule":{"comment":"runfw-a","expr":[{"counter":{"packets":42,"bytes":2048}}]}}]});
+        let mut commands = json!({"nftables":[
+            {"add":{"table":{"family":"inet","name":"runfw"}}},
+            {"add":{"chain":{"family":"inet","table":"runfw","name":"input"}}},
+            {"add":{"rule":{"comment":"runfw-a","expr":[{"counter":null},{"accept":null}]}}},
+            {"add":{"rule":{"comment":"runfw-b","expr":[{"counter":null}]}}},
+            {"add":{"rule":{"comment":"runfw-a","expr":[{"log":null}]}}}
+        ]});
+        preserve_counters(&mut commands, &live);
+        assert_eq!(commands["nftables"][0], json!({"add":{"table":{"family":"inet","name":"runfw"}}}));
+        assert_eq!(commands["nftables"][1], json!({"add":{"chain":{"family":"inet","table":"runfw","name":"input"}}}));
+        assert_eq!(commands["nftables"][2]["add"]["rule"]["expr"][0]["counter"], json!({"packets":42,"bytes":2048}));
+        assert!(commands["nftables"][3]["add"]["rule"]["expr"][0]["counter"].is_null());
+        assert!(commands["nftables"][4]["add"]["rule"]["expr"][0].get("counter").is_none());
+    }
     fn sample() -> Policy {
         let rules=[("input","accept","lan","web",""),("forward","drop","","",""),("output","reject","","",""),("prerouting","dnat","lan","","192.0.2.2"),("postrouting","masquerade","","",""),("postrouting","snat","lan","","192.0.2.3"),("input","accept","v6","",""),("prerouting","drop","lan","web",""),("postrouting","accept","v6","","")].into_iter().enumerate().map(|(i,(hook,action,src,service,target))|
             json!({"name":"Prueba","ct":if i==0{"established,related"}else{"new"},"negate":if i==0{vec!["dport"]}else{vec![]},"id":format!("rule-{i}"),"chain":hook,"src":src,"dst":"","service":service,"input":"","output":"","action":action,"target":target,"enabled":true,"log":true,"comment":""})).collect::<Vec<_>>();
