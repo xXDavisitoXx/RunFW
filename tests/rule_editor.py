@@ -221,6 +221,12 @@ window.addEventListener('error',event=>errors.push(event.message));
  saved={version:1,sync:'editor',staged:{objects:[],rules:[]}};
  tab='filter';await reload();
  assert([...document.querySelectorAll('#rules .chain-name')].map(el=>el.textContent.split(' · ')[0]).join(',')==='PREROUTING,INPUT,FORWARD,OUTPUT,POSTROUTING','Orden de hooks incorrecto');
+ const inputToggle=$('#rules .group[data-chain="input"] .chain-toggle');
+ assert(inputToggle?.getAttribute('aria-expanded')==='true','La cadena debe empezar desplegada');
+ await action('chain','input');
+ assert(inputToggle.getAttribute('aria-expanded')==='false','La cadena no se contrajo');
+ await action('chain','input');
+ assert(inputToggle.getAttribute('aria-expanded')==='true','La cadena no se desplegó');
  for(const hook of ['prerouting','postrouting']){
   editRule();form=ruleEditor;
   form.elements.name.value=hook+' filtro';

@@ -64,6 +64,7 @@ const table=(fields,rows,id='')=>{
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='policy',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
+const collapsedChains={filter:new Set(),nat:new Set()};
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
@@ -209,7 +210,8 @@ function policy(){
   const rules=list.filter(r=>r.chain===h);
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
-  return `<tr class="group"><td colspan="11"><span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external"><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join('');
+  const collapsed=collapsedChains[tab].has(h);
+  return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?'Desplegar':'Contraer'} ${h.toUpperCase()}" title="${collapsed?'Desplegar':'Contraer'} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></button></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${collapsed?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join('');
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
@@ -905,6 +907,20 @@ async function loadPage(id){
 }
 async function action(op,arg){
  const i=arg===undefined?undefined:Number(arg);
+ if(op==='chain'){
+  if(!collapsedChains[tab]?.has(arg))collapsedChains[tab]?.add(arg);
+  else collapsedChains[tab].delete(arg);
+  const toggle=document.querySelector(`#rules .group[data-chain="${arg}"] .chain-toggle`);
+  if(toggle){
+   const collapsed=collapsedChains[tab].has(arg);
+   toggle.setAttribute('aria-expanded',String(!collapsed));
+   toggle.setAttribute('aria-label',`${collapsed?'Desplegar':'Contraer'} ${arg.toUpperCase()}`);
+   toggle.title=toggle.getAttribute('aria-label');
+   toggle.querySelector('svg path').setAttribute('d',paths[collapsed?'down':'up']);
+   filterTableRows('rules',$('[data-filter=rules]')?.value||'');
+  }
+  return;
+ }
  if(op==='theme'){
   user.preferences={...(user.preferences||{}),theme:document.documentElement.classList.toggle('dark')?'dark':'light'};
   localStorage.runfwTheme=user.preferences.theme;savePreferences();
@@ -1164,10 +1180,16 @@ document.addEventListener('keydown',e=>{
   else closeRule();
  }
 });
+function filterTableRows(id,query){
+ const list=document.getElementById(id);if(!list)return;
+ for(const el of list.children){
+  if(el.classList.contains('group'))continue;
+  el.hidden=(id==='rules'&&collapsedChains[tab]?.has(el.dataset.chain))||!el.textContent.toLowerCase().includes(query.toLowerCase());
+ }
+}
 document.addEventListener('input',e=>{
  const id=e.target.dataset.filter;if(!id)return;
- const list=document.getElementById(id);if(!list)return;
- for(const el of list.children)el.hidden=!el.classList.contains('group')&&!el.textContent.toLowerCase().includes(e.target.value.toLowerCase())
+ filterTableRows(id,e.target.value);
 });
 window.addEventListener('beforeunload',e=>{if(dirty||ruleEditor&&edit()){e.preventDefault();e.returnValue=true}});
 start().catch(e=>notice(e.message));
