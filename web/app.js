@@ -59,7 +59,7 @@ const table=(fields,rows,id='')=>{
   const found=[...cells.matchAll(/<td data-col="(\d+)"[^>]*>[\s\S]*?<\/td>/g)],byIndex=new Map(found.map(m=>[Number(m[1]),m[0]]));
   return found.length===fields.length?start+order.map(i=>byIndex.get(i)).join('')+end:whole;
  });
- return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''}>${fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
+ return `<div class="scroll"><table class="resizable-table" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''} ${id==='events'&&logView.sortColumn===i?`aria-sort="${logView.sortDirection==='asc'?'ascending':'descending'}"`:''}>${id==='events'?`<button type="button" class="log-sort ${logView.sortColumn===i?'active':''}" data-op="logSort:${i}" aria-label="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}" title="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}"><span>${fields[i]}</span><span class="log-sort-arrow ${logView.sortColumn===i&&logView.sortDirection==='asc'?'ascending':''}" aria-hidden="true">▾</span></button>`:fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
@@ -652,7 +652,18 @@ function closeRule(){
  ruleEditor=null;
  ($(`[data-op="rule:${index}"]`)||$('[data-op=rule]'))?.focus();
 }
-const logView={period:'24h',since:'',until:'',limit:200,query:'',auto:false,interval:10,rows:[],updated:0,error:'',busy:false,request:0,timer:null,selected:''};
+const logView={period:'24h',since:'',until:'',limit:200,query:'',auto:false,interval:10,rows:[],updated:0,error:'',busy:false,request:0,timer:null,selected:'',sortColumn:null,sortDirection:'desc'};
+const logSortValue=(e,column,names)=>[e.ts,e.action,e.SRC,e.DST,[e.PROTO,e.DPT].filter(Boolean).join(' / '),e.SPT,names.get(e.rule)||e.rule,e.IN,e.OUT][column]??'';
+function sortLogEvents(events,names){
+ if(logView.sortColumn===null)return events;
+ const column=logView.sortColumn,direction=logView.sortDirection==='asc'?1:-1;
+ const collator=new Intl.Collator('es',{numeric:true,sensitivity:'base'});
+ return events.map((event,index)=>({event,index})).sort((a,b)=>{
+  const left=logSortValue(a.event,column,names),right=logSortValue(b.event,column,names);
+  const order=column===0?left-right:collator.compare(String(left),String(right));
+  return direction*order||a.index-b.index;
+ }).map(({event})=>event);
+}
 const logPeriods=[['1h','Última hora'],['today','Hoy'],['24h','Últimas 24 horas'],['yesterday','Ayer'],['week','Esta semana'],['7d','Últimos 7 días'],['month','Este mes'],['30d','Últimos 30 días'],['all','Todo el tiempo'],['custom','Personalizado']];
 function logQuery(){
  const now=new Date(),start=new Date(now);let since=null,until=null;
@@ -738,7 +749,7 @@ function logResults(){
  const names=logNames();let terms;
  try{terms=logTerms(logView.query);$('#log-query-error').textContent=''}catch(error){$('#log-query-error').textContent=error.message;terms=null}
  const grouped=terms?terms.reduce((groups,t)=>{const key=t.field||Symbol();if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);return groups},new Map()):null;
- const events=grouped?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&[...grouped.values()].every(group=>group.some(t=>logMatches(e,t,names)))):[];
+ const events=sortLogEvents(grouped?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&[...grouped.values()].every(group=>group.some(t=>logMatches(e,t,names)))):[],names);
  $('#log-count').textContent=`${events.length} de ${logView.rows.length} eventos recibidos`;
  $('#log-chips').innerHTML=logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'):'';
  const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td>${esc(date(e.ts))}</td><td><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td>${logEntity(e,'src')}</td><td>${logEntity(e,'dst')}</td><td>${logEntity(e,'service')}</td><td>${esc(e.SPT||'—')}</td><td>${esc(names.get(e.rule)||e.rule)}</td><td>${esc(e.IN||'—')}</td><td>${esc(e.OUT||'—')}</td></tr>`).join('');
@@ -860,6 +871,7 @@ async function action(op,arg){
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
  if(op==='logClear'){logRule='';logView.query='';$('#log-query').value='';logResults();return}
+ if(op==='logSort'){const column=Number(arg);if(!Number.isInteger(column)||column<0||column>8)return;logView.sortDirection=logView.sortColumn===column&&logView.sortDirection==='asc'?'desc':'asc';logView.sortColumn=column;logResults();$(`[data-op="logSort:${column}"]`)?.focus({preventScroll:true});return}
  if(op==='logPicker'){const picker=$('#log-object-picker');picker.hidden=!picker.hidden;const toggle=$('[data-op=logPicker]');toggle?.setAttribute('aria-expanded',String(!picker.hidden));if(!picker.hidden){$('#log-object-search').value='';filterLogObjects('');$('#log-object-search').focus()}return}
  if(op==='logRefresh'){readLogControls();await fetchLogs();return}
  if(op==='logAuto'){readLogControls();logView.auto=!logView.auto;logsPanel();scheduleLogs();return}
