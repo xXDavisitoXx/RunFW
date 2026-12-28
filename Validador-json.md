@@ -69,4 +69,13 @@ Access Control muestra los cinco hooks en orden: PREROUTING, INPUT, FORWARD, OUT
 
 La propiedad `chain` sigue indicando el hook. El motor envía las reglas `accept`/`drop` de routing a cadenas de tipo `filter` independientes, llamadas `prerouting_filter` y `postrouting_filter`, con prioridad 0. Así se evalúan todos los paquetes. PREROUTING se filtra después de DNAT (prioridad -100) y POSTROUTING antes de SNAT (prioridad 100). Ambas cadenas nuevas aceptan por defecto salvo configuración explícita.
 
-Las reglas DNAT, SNAT y masquerade siguen en la pestaña NAT y conservan sus cadenas y prioridades anteriores. Las cadenas NAT mantienen política `accept`, independiente de `drop_by_default`. En PREROUTING solo hay interfaz de entrada; en POSTROUTING solo hay interfaz de salida.
+Al crear o editar una regla, la cadena habilita las acciones NAT compatibles. Al guardar, la regla aparece en la pestaña **NAT**. Las cadenas de tipo NAT tienen política `accept`.
+
+| Acción | Cadenas | Valor de `target` |
+|---|---|---|
+| `dnat` | PREROUTING y OUTPUT | Dirección IP de destino de la misma familia que la regla |
+| `snat` | INPUT y POSTROUTING | Dirección IP de origen de la misma familia que la regla |
+| `masquerade` | POSTROUTING | Vacío |
+| `redirect` | PREROUTING y OUTPUT | Puerto local o rango opcional |
+
+`redirect` dirige el tráfico al propio equipo. Con `target` vacío conserva el puerto original. Para cambiar el puerto, la regla debe identificar un único protocolo de transporte (TCP, UDP, SCTP o DCCP). Las flags TCP también identifican el protocolo.

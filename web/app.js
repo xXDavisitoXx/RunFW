@@ -188,7 +188,13 @@ function render(){
 function explorerPanel(){
  return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
 }
-const isNatRule=rule=>['dnat','snat','masquerade'].includes(rule.action);
+const natActions={
+ prerouting:['dnat','redirect'],
+ input:['snat'],
+ output:['dnat','redirect'],
+ postrouting:['snat','masquerade']
+};
+const isNatRule=rule=>(natActions[rule.chain]||[]).includes(rule.action);
 
 function policy(){
  const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
@@ -196,7 +202,7 @@ function policy(){
   $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><section class="panel">${tabs}<div class="row bar"><h3>Reglas activas de nftables</h3>${mini('explorer','panel','Explorer')}</div>${externalPolicy()}</section>${explorer?explorerPanel():''}</div>`;
   return;
  }
- const hooks=tab==='filter'?Object.keys(chainInfo):['prerouting','postrouting'];
+ const hooks=tab==='filter'?Object.keys(chainInfo):Object.keys(natActions);
  const list=draft.rules.map((r,i)=>({...r,i,origin:ruleOrigin(r)})).filter(r=>isNatRule(r)===(tab==='nat'));
  const discovered=tab==='filter'?existingRules():[];
  const sources=new Map(discovered.filter(entry=>entry.candidate).map(({rule,candidate})=>[candidate.id,`${rule.family} ${rule.table} / ${rule.chain}`]));
@@ -418,8 +424,7 @@ function editRule(i){
   return;
  }
  const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:tab==='nat'?'prerouting':'input'};
- const natEditor=i===undefined?tab==='nat':isNatRule(item);
- const editorHooks=natEditor?['prerouting','postrouting']:Object.keys(chainInfo);
+ const editorHooks=Object.keys(chainInfo);
  const editable=edit()&&!managedWebRule(item);
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
@@ -433,14 +438,14 @@ function editRule(i){
    ${input('name','Nombre',item.name,'text','required maxlength="80"')}
    <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
    ${item.family?`<label>Familia IP<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
-   ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade'],item.action)}
+   ${select('action','Acción',['accept','drop','reject','dnat','snat','masquerade','redirect'],item.action??(tab==='nat'?'dnat':'accept'))}
    ${operandField('src','Origen',item.src,editable)}
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Puerto',item.service,editable)}
    <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">None</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
    ${['input','output'].map(name=>`<div class="interface-field" data-interface="${name}"><label>${name==='input'?'Interfaz de entrada':'Interfaz de salida'}</label><input type="hidden" name="${name}" value="${esc(item[name]||'')}"><details class="protocol-select"><summary class="protocol-toggle">Any</summary><div class="protocol-menu"></div></details></div>`).join('')}
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
-   <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
+   <div class="wide" data-nat-target><label><span></span><input type="text" name="target" value="${esc(item.target||'')}"></label><small hidden>Déjalo vacío para conservar el puerto original. Para cambiarlo, selecciona un servicio de un solo protocolo de transporte o usa flags TCP.</small></div>
    <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
    ${['enabled','log','counter'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${['Habilitada','Registrar en el journal','Aciertos'][j]}</label>`).join('')}</div>
    <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
@@ -495,6 +500,9 @@ function editRule(i){
  renderInterfaces();
  refreshInterfaces();
  const {chain,action:act,target}=form.elements;
+ const targetGroup=target.closest('[data-nat-target]');
+ const targetKind=action=>action==='redirect'?'port':['dnat','snat'].includes(action)?'address':'';
+ let previousTargetKind=targetKind(act.value);
  const flagsField=form.querySelector('.tcp-flags-field'),flagsSelect=flagsField.querySelector('details'),flagOptions=[...flagsField.querySelectorAll('input')];
  function updateFlagSummary(){
   flagsField.querySelector('summary').textContent=flagOptions.filter(input=>input.checked).map(input=>input.value.toUpperCase()).join(', ')||'None';
@@ -532,13 +540,20 @@ function editRule(i){
  document.addEventListener('click',closeCtMenu);
  [ctAny,ctNone,...ctOptions].forEach(option=>option.onchange=updateCt);updateCt();
  function updateAction(){
-  const allowed=natEditor?(chain.value==='prerouting'?['dnat']:['snat','masquerade']):(['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject']);
+  const nat=natActions[chain.value]||[];
+  const filters=['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject'];
+  const allowed=[...filters,...nat];
   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
-  if(!allowed.includes(act.value))act.value=allowed[0];
-  if(!['snat','dnat'].includes(act.value))target.value='';
+  if(!allowed.includes(act.value))act.value='accept';
+  const kind=targetKind(act.value);
+  if(kind!==previousTargetKind)target.value='';
+  previousTargetKind=kind;
+  targetGroup.hidden=!kind;
+  targetGroup.querySelector('span').textContent=kind==='port'?'Puerto local (opcional)':'Dirección de traducción';
+  targetGroup.querySelector('small').hidden=kind!=='port';
+  target.placeholder=kind==='port'?'Ejemplo: 8080':'';
   for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable){field.value='';form.querySelector(`[data-interface="${field.name}"] details`).open=false;}}
   renderInterfaces();
-  target.closest('[data-nat-target]').hidden=!['snat','dnat'].includes(act.value);
  }
  chain.onchange=act.onchange=updateAction;
  updateAction();
@@ -666,7 +681,7 @@ function editRule(i){
     }
    }
    data.service=service;
-   data.target=target.closest('[data-nat-target]').hidden?'':data.target;
+   data.target=targetGroup.hidden?'':data.target.trim();
    data.enabled=!!data.enabled;data.log=!!data.log;data.counter=!!data.counter;
    data.negate=['saddr','daddr','dport'].filter(f=>data[f]);
    for(const f of data.negate)delete data[f];

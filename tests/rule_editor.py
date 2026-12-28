@@ -232,7 +232,8 @@ window.addEventListener('error',event=>errors.push(event.message));
   form.elements.name.value=hook+' filtro';
   form.querySelector(`[data-chain="${hook}"]`).click();
   assert(form.elements.action.value==='accept','Filtrado convertido a NAT');
-  assert([...form.elements.action.options].filter(o=>!o.disabled).map(o=>o.value).join(',')==='accept,drop','Acciones incompatibles con routing');
+  const allowed=hook==='prerouting'?'accept,drop,dnat,redirect':'accept,drop,snat,masquerade';
+  assert([...form.elements.action.options].filter(o=>!o.disabled).map(o=>o.value).join(',')===allowed,'Acciones incompatibles con routing');
   const unavailable=hook==='prerouting'?'output':'input';
   assert(form.elements[unavailable].readOnly,'Interfaz incompatible editable');
   await form.onsubmit(new Event('submit',{cancelable:true}));
@@ -243,7 +244,7 @@ window.addEventListener('error',event=>errors.push(event.message));
  editRule();form=ruleEditor;
  form.elements.name.value='Traducción';
  assert(form.elements.action.value==='dnat','NAT no selecciona DNAT');
- assert(form.querySelectorAll('.chain-option').length===2,'Cadenas incorrectas en NAT');
+ assert(form.querySelectorAll('.chain-option').length===5,'Cadenas incorrectas en el editor');
  form.elements.target.value='192.0.2.10';
  await form.onsubmit(new Event('submit',{cancelable:true}));
  assert(tab==='nat'&&document.querySelectorAll('#rules [data-row]').length===1,'NAT mezcla reglas de filtrado');
@@ -265,6 +266,37 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(form.elements.action.value==='accept'&&form.elements.chain.value==='prerouting','La edición cambia la acción');
  await form.onsubmit(new Event('submit',{cancelable:true}));
  assert(tab==='filter','Editar routing abre NAT');
+ editRule();form=ruleEditor;
+ for(const [hook,allowed] of [
+  ['input','accept,drop,reject,snat'],
+  ['forward','accept,drop,reject'],
+  ['output','accept,drop,reject,dnat,redirect']
+ ]){
+  form.querySelector(`[data-chain="${hook}"]`).click();
+  assert([...form.elements.action.options].filter(option=>!option.disabled).map(option=>option.value).join(',')===allowed,'Acciones incorrectas en '+hook);
+ }
+ form.elements.action.value='dnat';
+ form.elements.action.dispatchEvent(new Event('change'));
+ form.elements.target.value='192.0.2.10';
+ form.elements.action.value='redirect';
+ form.elements.action.dispatchEvent(new Event('change'));
+ const targetGroup=form.elements.target.closest('[data-nat-target]');
+ assert(!targetGroup.hidden&&targetGroup.textContent.includes('Puerto local')&&form.elements.target.value==='','Redirect conserva la dirección de DNAT');
+ form.elements.name.value='Servicio local';
+ form.elements.service.value='80';
+ form.elements.target.value='8080';
+ await form.onsubmit(new Event('submit',{cancelable:true}));
+ assert(!ruleEditor&&tab==='nat'&&$('#rules [data-row][data-chain="output"]'),'Redirect creado desde Access Control no aparece en NAT');
+ await action('update');await reload();
+ const redirectIndex=draft.rules.findIndex(rule=>rule.action==='redirect');
+ editRule(redirectIndex);form=ruleEditor;
+ assert(form.elements.chain.value==='output'&&form.elements.action.value==='redirect'&&form.elements.target.value==='8080','Redirect se pierde al recargar o editar');
+ form.querySelector('[data-chain="prerouting"]').click();
+ assert(form.elements.action.value==='redirect'&&form.elements.target.value==='8080','Se pierde Redirect al pasar a otra cadena compatible');
+ form.querySelector('[data-chain="forward"]').click();
+ assert(form.elements.action.value==='accept'&&form.elements.target.value==='','Se conserva una acción NAT en Forward');
+ await form.onsubmit(new Event('submit',{cancelable:true}));
+ assert(tab==='filter'&&draft.rules[redirectIndex].target==='','Editar la traducción como filtrado conserva el puerto local');
  assert(!errors.length,errors.join('; '));
  document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);

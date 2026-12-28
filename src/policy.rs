@@ -421,6 +421,8 @@ impl Policy {
             ("forward", "forward", "filter", 0),
             ("output", "output", "filter", 0),
             ("prerouting", "prerouting", "nat", -100),
+            ("input_nat", "input", "nat", 100),
+            ("output_nat", "output", "nat", -100),
             ("postrouting", "postrouting", "nat", 100),
             ("prerouting_filter", "prerouting", "filter", 0),
             ("postrouting_filter", "postrouting", "filter", 0),
@@ -440,6 +442,7 @@ impl Policy {
             )?;
             let mut expr = vec![];
             let mut family = None;
+            let mut has_transport_protocol = !r.tcp_flags.is_empty();
             let hook = r.chain.as_str();
             match r.family.as_str() {
                 "" => {}
@@ -561,6 +564,7 @@ impl Policy {
                     )?;
                 }
                 let op = if negate { "!=" } else { "==" };
+                has_transport_protocol |= matches!(*proto, "tcp" | "udp" | "sctp" | "dccp");
                 if *proto == "protocol" {
                     ensure(!negate, "No se puede negar un protocolo sin puerto")?;
                     expr.push(matches(json!({"meta":{"key":"l4proto"}}), value.clone()));
@@ -574,10 +578,16 @@ impl Policy {
                             protocols.push(protocol);
                         }
                     }
+                    has_transport_protocol |= protocols.len() == 1;
+                    let protocols = if protocols.len() == 1 {
+                        protocols.remove(0)
+                    } else {
+                        json!({"set":protocols})
+                    };
                     // Guard the transport header access, also for negated groups.
                     expr.push(matches(
                         json!({"meta":{"key":"l4proto"}}),
-                        json!({"set":protocols}),
+                        protocols,
                     ));
                     expr.push(json!({"match":{"op":op,"left":{"concat":[
                         {"meta":{"key":"l4proto"}},
@@ -636,7 +646,7 @@ impl Policy {
                     ensure(r.target.is_empty(), "Destino NAT innecesario")?;
                     json!({(act):null})
                 }
-                ("prerouting", "dnat") | ("postrouting", "snat") => {
+                ("prerouting" | "output", "dnat") | ("input" | "postrouting", "snat") => {
                     let addr: IpAddr = r.target.parse()?;
                     let fam = if addr.is_ipv4() { "ip" } else { "ip6" };
                     ensure(
@@ -644,6 +654,18 @@ impl Policy {
                         "NAT requiere un origen o destino de la misma familia IP",
                     )?;
                     json!({(act):{"addr":addr,"family":fam}})
+                }
+                ("prerouting" | "output", "redirect") => {
+                    if r.target.is_empty() {
+                        json!({"redirect":null})
+                    } else {
+                        let port = ports(&r.target).map_err(|_| "Puerto local inválido")?;
+                        ensure(
+                            has_transport_protocol,
+                            "Redirect con puerto local requiere un único protocolo de transporte",
+                        )?;
+                        json!({"redirect":{"port":port}})
+                    }
                 }
                 _ => return Err("Acción incompatible con la cadena".into()),
             };
@@ -689,6 +711,8 @@ fn rule(table: &str, r: &Rule, expr: Vec<Value>) -> Value {
     let chain = match (r.chain.as_str(), r.action.as_str()) {
         ("prerouting", "accept" | "drop") => "prerouting_filter",
         ("postrouting", "accept" | "drop") => "postrouting_filter",
+        ("input", "snat") => "input_nat",
+        ("output", "dnat" | "redirect") => "output_nat",
         _ => &r.chain,
     };
     json!({"add":{"rule":{"family":"inet","table":table,"chain":chain,"expr":expr,"comment":format!("runfw-{}",r.id)}}})
@@ -697,6 +721,78 @@ fn rule(table: &str, r: &Rule, expr: Vec<Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nat_actions_compile_only_on_compatible_hooks() {
+        let cases = [
+            ("dnat", "192.0.2.10", &[
+                ("prerouting", "prerouting", -100),
+                ("output", "output_nat", -100),
+            ][..], json!({"addr":"192.0.2.10","family":"ip"})),
+            ("snat", "192.0.2.10", &[
+                ("input", "input_nat", 100),
+                ("postrouting", "postrouting", 100),
+            ][..], json!({"addr":"192.0.2.10","family":"ip"})),
+            ("masquerade", "", &[("postrouting", "postrouting", 100)][..], Value::Null),
+            ("redirect", "8080", &[
+                ("prerouting", "prerouting", -100),
+                ("output", "output_nat", -100),
+            ][..], json!({"port":8080})),
+        ];
+        let mut policy = Policy::default();
+        for (action, target, compatible, expected) in cases {
+            for hook in ["prerouting", "input", "forward", "output", "postrouting"] {
+                let mut rule = Rule::allow("translation", "Traducción", hook);
+                rule.family = "ip".into();
+                rule.service = Operand::Inline { kind: "tcp".into(), value: "80".into() };
+                rule.action = action.into();
+                rule.target = target.into();
+                rule.log = true;
+                policy.rules = vec![rule];
+                let compiled = policy.compile(DEFAULT_TABLE, false);
+                let Some((_, name, priority)) = compatible.iter().find(|(valid, _, _)| *valid == hook) else {
+                    assert!(compiled.is_err(), "{action} en {hook}");
+                    continue;
+                };
+                let compiled = compiled.unwrap();
+                let rows = compiled["nftables"].as_array().unwrap();
+                let chain = rows.iter().map(|row| &row["add"]["chain"])
+                    .find(|chain| chain["name"] == *name).unwrap();
+                assert_eq!(chain["type"], "nat");
+                assert_eq!(chain["hook"], hook);
+                assert_eq!(chain["prio"], *priority);
+                let rules: Vec<_> = rows.iter().filter_map(|row| row["add"].get("rule")).collect();
+                assert_eq!(rules.len(), 2);
+                assert!(rules.iter().all(|rule| rule["chain"] == *name));
+                assert_eq!(rules[1]["expr"].as_array().unwrap().last().unwrap(), &json!({(action):expected}));
+            }
+        }
+    }
+
+    #[test]
+    fn redirect_validates_optional_local_port() {
+        let mut policy = Policy::default();
+        let mut rule = Rule::allow("local", "Redirección local", "output");
+        rule.action = "redirect".into();
+        policy.rules.push(rule);
+
+        let verdict = |policy: &Policy| {
+            let compiled = policy.compile(DEFAULT_TABLE, false).unwrap();
+            compiled["nftables"].as_array().unwrap().last().unwrap()["add"]["rule"]["expr"]
+                .as_array().unwrap().last().unwrap().clone()
+        };
+        assert_eq!(verdict(&policy), json!({"redirect":null}));
+        policy.rules[0].target = "8080".into();
+        assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+        policy.rules[0].service = Operand::Inline { kind: "udp".into(), value: "53".into() };
+        for port in ["0", "65536", "127.0.0.1", "8081-8080"] {
+            policy.rules[0].target = port.into();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err());
+        }
+        policy.rules[0].target = "8080-8081".into();
+        assert_eq!(verdict(&policy), json!({"redirect":{"port":{"range":[8080,8081]}}}));
+    }
+
     #[test]
     fn routing_filters_are_separate_from_nat_and_validate_hooks() {
         let mut policy = Policy::default();
