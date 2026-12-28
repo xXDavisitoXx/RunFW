@@ -23,21 +23,26 @@ window.addEventListener('error',event=>errors.push(event.message));
 (async()=>{
  user={name:'Test',role:'admin',preferences:{}};
  let saved={version:1,sync:'editor',staged:{objects:[],rules:[]}};
- let rejectPreview=false,externalInventory;
+ let rejectPreview=false,liveInventory,externalFailure=false,previewedPolicy;
  let interfaceNames=['lo','enp3s0'],interfaceRequests=0;
  api=async(op,args={})=>{
   if(op==='me')return {user};
   if(op==='interfaces'){interfaceRequests++;return {interfaces:[...interfaceNames]};}
   if(op==='state')return structuredClone(saved);
-  if(op==='external_policy')return structuredClone(externalInventory);
+  if(op==='external_policy'){
+   if(externalFailure)throw Error('Error de prueba al consultar nftables');
+   return structuredClone(liveInventory);
+  }
   if(op==='preview'){
    if(rejectPreview)throw Error('Origen: dirección inválida');
+   previewedPolicy=structuredClone(args.policy);
    return {};
   }
   if(op==='update'){saved.staged=structuredClone(args.policy);saved.initial_import=false;saved.version++;return {};}
   throw Error('Operación inesperada: '+op);
  };
  await reload();
+ assert($('[data-op=previousPreview]').disabled,'JSON Anterior disponible sin historial');
  editRule();
  let form=ruleEditor;
  await new Promise(resolve=>setTimeout(resolve,0));
@@ -182,6 +187,7 @@ window.addEventListener('error',event=>errors.push(event.message));
    {rule:{family:'inet',table:'runfw',chain:'input',comment:'runfw-default-input-drop',expr:[{drop:null}]}},
    {rule:{family:'ip',table:'legacy',chain:'input',comment:'HTTP existente',expr:[{accept:null}]}}
   ],candidates:{2:imported,6:{...template,id:'import-template'},7:unwanted},runfw_tables:['runfw']}};
+ liveInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
  tab='nat';await start();
  assert(tab==='filter'&&$('.status').classList.contains('amber'),'Access Control debe abrirse al iniciar sesión');
  assert($('#explorer')&&$('[data-op="tab:external"]')&&!$('.external-table'),'Debe conservar el Explorer y abrir Access Control');
@@ -208,12 +214,21 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(!dirty&&!draft.rules.some(rule=>rule.id===unwanted.id),'La regla descartada reapareció después de guardar');
  assert($('#rules .origin-external')&&$('#rules .origin-template'),'El color debe mantenerse hasta confirmar');
  assert($('#rules [data-op="deleteRule:0"]'),'La regla importada debe mostrar el icono para quitarla');
- externalInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
  saved.active=saved.staged;saved.staged=null;saved.external=null;
+ liveInventory.nftables=liveInventory.nftables.filter(row=>row.table?.name==='runfw'||row.chain?.table==='runfw'||row.rule?.table==='runfw');
  await reload();
  assert(!$('#rules .origin-external, #rules .origin-template'),'El color persiste después de confirmar');
  await action('tab','external');
  assert($('.external-table')&&!$('.external-rule.origin-external, .external-rule.origin-template'),'El inventario vuelve al color normal tras confirmar');
+ assert($('.external-table').textContent.includes('inet runfw')&&$('.external-rule'),'Faltan las reglas de la tabla gestionada');
+ await action('tab','filter');
+ liveInventory.nftables.find(row=>row.rule).rule.comment='Regla activa actualizada';
+ await action('tab','external');
+ assert($('.external-rule').textContent.includes('Regla activa actualizada'),'El inventario conserva reglas antiguas al volver a abrir la pestaña');
+ externalFailure=true;
+ await reload();
+ assert(tab==='external'&&$('#view').textContent.includes('Error de prueba al consultar nftables'),'El fallo de consulta se debe mostrar en el inventario');
+ externalFailure=false;
  saved.sync='drift';
  await reload();
  assert($('.status').classList.contains('amber')&&$('.banner.warning'),'La deriva se muestra como fallo');
@@ -309,6 +324,16 @@ window.addEventListener('error',event=>errors.push(event.message));
  form.elements.action.dispatchEvent(new Event('change'));
  await form.onsubmit(new Event('submit',{cancelable:true}));
  assert(tab==='nat'&&draft.rules[redirectIndex].action==='masquerade'&&draft.rules[redirectIndex].target==='','La edición debe guardar Masquerade en NAT sin destino');
+ saved.previous={objects:[],rules:[{...draft.rules[0],name:'Revisión anterior'}]};
+ await reload();
+ draft.rules[0].name='Cambio local pendiente';
+ await action('preview');
+ assert(dlg.querySelector('h2').textContent==='JSON Actual'&&previewedPolicy.rules[0].name==='Cambio local pendiente','JSON Actual debe compilar el borrador local');
+ dlg.close();
+ assert(!$('[data-op=previousPreview]').disabled,'Falta JSON Anterior con una revisión guardada');
+ await action('previousPreview');
+ assert(dlg.querySelector('h2').textContent==='JSON Anterior'&&previewedPolicy.rules[0].name==='Revisión anterior','JSON Anterior debe compilar la revisión guardada');
+ dlg.close();
  assert(!errors.length,errors.join('; '));
  document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);

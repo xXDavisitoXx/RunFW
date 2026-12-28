@@ -615,8 +615,7 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
     }
     if c.op == "external_policy" {
         ensure(live, "Solo disponible con el motor conectado")?;
-        let managed = !s.first_apply() || s.pending.as_ref().is_some_and(|p| !p.tag.is_empty());
-        return discover(managed.then(|| s.table()), None).await;
+        return discover(None, None).await;
     }
     if c.op == "state" {
         let table = s.table();
@@ -1145,8 +1144,11 @@ mod tests {
         let confirmed = dispatch(&mut fresh, cmd("state", 0), true).await.unwrap();
         assert!(confirmed["external"].is_null());
         let inventory = dispatch(&mut fresh, cmd("external_policy", 0), true).await.unwrap();
-        assert!(!has_table(rows(&inventory).unwrap(), DEFAULT_TABLE));
-        assert!(!has_table(rows(&inventory).unwrap(), ALTERNATE_TABLE));
+        let inventory_rows = rows(&inventory).unwrap();
+        assert!(has_table(inventory_rows, DEFAULT_TABLE));
+        assert!(!has_table(inventory_rows, ALTERNATE_TABLE));
+        assert!(inventory_rows.iter().any(|row| row["rule"]["table"] == DEFAULT_TABLE));
+        assert!(inventory_rows.iter().any(|row| row["rule"]["table"] == "legacy"));
         assert_eq!(confirmed["active"], json!(draft));
         assert_eq!(confirmed["managed_table"], DEFAULT_TABLE);
         nft(&["delete", "table", "inet", DEFAULT_TABLE], vec![]).await.unwrap();

@@ -64,6 +64,7 @@ const table=(fields,rows,id='')=>{
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='policy',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
+let externalRequest,externalError='';
 const collapsedChains={filter:new Set(),nat:new Set()};
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
@@ -107,11 +108,24 @@ async function reload(keepRuleEditor=false){
  if(!keepRuleEditor||!edit())ruleEditor=null;
  importReview=state.initial_import&&importRules();
  dirty=!!importReview&&edit();
- externalInventory=state.external;
- if(tab==='external'&&!externalInventory){
-  try{externalInventory=await api('external_policy')}catch(error){tab='filter';notice(error.message)}
- }
  render();
+ if(page==='policy'&&tab==='external')await loadExternalInventory();
+}
+async function loadExternalInventory(){
+ const request=externalRequest=api('external_policy');
+ externalInventory=null;
+ externalError='';
+ policy();
+ try{
+  const inventory=await request;
+  if(externalRequest!==request)return;
+  if(!Array.isArray(inventory?.nftables))throw Error('Respuesta nft inválida');
+  externalInventory=inventory;
+ }catch(error){
+  if(externalRequest!==request)return;
+  externalError=error.message;
+ }
+ if(user&&page==='policy'&&tab==='external')policy();
 }
 function edit(){return state&&!state.pending&&['admin','operator','editor'].includes(user.role)}
 function canApply(){return ['admin','operator'].includes(user.role)}
@@ -197,7 +211,7 @@ const natActions={
 const isNatRule=rule=>(natActions[rule.chain]||[]).includes(rule.action);
 
 function policy(){
- const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
+ const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON Actual')}${button('previousPreview','JSON Anterior','','',!state?.previous,state?.previous?'JSON Anterior':'Aún no hay una revisión anterior guardada')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
  if(tab==='external'){
   $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><section class="panel">${tabs}<div class="row bar"><h3>Reglas activas de nftables</h3>${mini('explorer','panel','Explorer')}</div>${externalPolicy()}</section>${explorer?explorerPanel():''}</div>`;
   return;
@@ -244,9 +258,11 @@ function existingRules(external=state?.external){
  });
 }
 function externalPolicy(){
- const rows=externalInventory?.nftables||[];
+ if(externalError)return empty('No se pudo consultar nftables',externalError);
+ if(!externalInventory)return '<p class="pad muted" role="status">Consultando nftables…</p>';
+ const rows=externalInventory.nftables;
  const tables=rows.flatMap(row=>row.table?[row.table]:[]);
- if(!tables.length)return empty('Sin tablas externas','Aquí se muestran las reglas de las demás tablas de nftables.');
+ if(!tables.length)return empty('Sin tablas activas','nftables no tiene tablas cargadas.');
  const key=(family,table,chain)=>JSON.stringify([family,table,chain]);
  const byChain=new Map(),byTable=new Map(),objects=new Map();
  for(const entry of existingRules(externalInventory)){
@@ -999,8 +1015,10 @@ async function action(op,arg){
  if(op==='sidebar'){sidebarCollapsed=!sidebarCollapsed;localStorage.runfwSidebarCollapsed=String(sidebarCollapsed);render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
  if(op==='tab'){
-  if(arg==='external'&&!externalInventory)externalInventory=await api('external_policy');
-  tab=arg;policy();return;
+  tab=arg;
+  if(tab==='external')await loadExternalInventory();
+  else policy();
+  return;
  }
  if(op==='nativeRule'){
   const source=tab==='external'?externalInventory:state.external;
@@ -1051,7 +1069,15 @@ async function action(op,arg){
   while(list[j]&&(list[j].chain!==list[i].chain||isNatRule(list[j])!==isNatRule(list[i])))j+=dir;
   if(list[j]){[list[i],list[j]]=[list[j],list[i]];changed()}return
  }
- if(op==='preview'){modal('Lote JSON previsto',`<pre>${esc(JSON.stringify(await api('preview',{policy:draft}),null,2))}</pre>`);return}
+ if(op==='preview'||op==='previousPreview'){
+  const previous=op==='previousPreview';
+  const policy=previous?state?.previous:draft;
+  if(!policy)return;
+  const batch=await api('preview',{policy});
+  const description=previous?'Lote de nftables generado a partir de la revisión anterior guardada.':'Lote de nftables generado a partir del borrador de esta sesión.';
+  modal(previous?'JSON Anterior':'JSON Actual',`<p class="muted">${description}</p><pre>${esc(JSON.stringify(batch,null,2))}</pre>`);
+  return;
+ }
  if(op==='compare'){
   modal('Comparar configuración',`<div class="split">${[state.active||blank(),draft].map((p,i)=>`<div><h3>${i?'Borrador':'Activa'}</h3><pre>${esc(JSON.stringify(p,null,2))}</pre></div>`).join('')}</div>`);return
  }
