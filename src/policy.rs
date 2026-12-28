@@ -480,11 +480,12 @@ impl Policy {
                 if iface.is_empty() {
                     continue;
                 }
+                let names: Vec<_> = iface.split(',').collect();
                 ensure(
-                    iface.len() < 16
-                        && iface
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)),
+                    names.len() <= 128 && names.iter().enumerate().all(|(i, name)|
+                        !name.is_empty() && name.len() < 16
+                        && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                        && !names[..i].contains(name)),
                     "Interfaz inválida",
                 )?;
                 ensure(
@@ -495,7 +496,7 @@ impl Policy {
                     },
                     "Interfaz incompatible con la cadena",
                 )?;
-                expr.push(matches(json!({"meta":{"key":field}}), json!(iface)));
+                expr.push(matches(json!({"meta":{"key":field}}), if names.len() == 1 { json!(names[0]) } else { json!({"set": names}) }));
             }
             for (field, operand) in [("saddr", &r.src), ("daddr", &r.dst), ("dport", &r.service)] {
                 let negate = r.negate.iter().any(|n| n == field);
@@ -1102,6 +1103,20 @@ mod tests {
         policy.rules[0].negate.push("dport".into());
         assert!(policy.compile(DEFAULT_TABLE, false).is_err());
         assert!(compile_value("protocol", "unknown").is_err());
+    }
+    #[test]
+    fn multiple_interfaces_compile_to_sets() {
+        let mut p: Policy = serde_json::from_value(json!({"objects":[],"rules":[{"name":"interfaces","id":"a","chain":"forward","src":"","dst":"","service":"","input":"lo,enp3s0","output":"usb0,wlan0","action":"accept","target":"","enabled":true,"log":false,"comment":""}]})).unwrap();
+        let compiled = p.compile(DEFAULT_TABLE, false).unwrap().to_string();
+        assert!(compiled.contains("iifname") && compiled.contains("oifname"));
+        assert!(compiled.contains("\"set\":[\"lo\",\"enp3s0\"]"));
+        assert!(compiled.contains("\"set\":[\"usb0\",\"wlan0\"]"));
+        for invalid in ["lo,", "lo,lo", "lo,bad/name"] {
+            p.rules[0].input = invalid.into();
+            assert!(p.compile(DEFAULT_TABLE, false).is_err());
+        }
+        p.rules[0].input = "lo".into();
+        assert!(p.compile(DEFAULT_TABLE, false).is_ok());
     }
     #[test]
     fn bounded_logging_does_not_change_verdict() {

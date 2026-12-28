@@ -576,6 +576,13 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         })?;
         return Ok(json!(rows.collect::<rusqlite::Result<Vec<_>>>()?));
     }
+    if c.op == "interfaces" {
+        let mut names = std::fs::read_dir("/sys/class/net")?
+            .map(|entry| Ok(entry?.file_name().into_string().map_err(|_| "Nombre de interfaz inválido")?))
+            .collect::<Result<Vec<String>>>()?;
+        names.sort();
+        return Ok(json!({"interfaces": names}));
+    }
     if c.op == "external_policy" {
         ensure(live, "Solo disponible con el motor conectado")?;
         let managed = !s.first_apply() || s.pending.as_ref().is_some_and(|p| !p.tag.is_empty());

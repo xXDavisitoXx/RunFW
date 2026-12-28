@@ -436,8 +436,7 @@ function editRule(i){
    ${operandField('dst','Destino',item.dst,editable)}
    ${operandField('service','Puerto',item.service,editable)}
    <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">Sin filtrar</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
-   ${input('input','Interfaz de entrada',item.input,'text','placeholder="Any o None"')}
-   ${input('output','Interfaz de salida',item.output,'text','placeholder="Any o None"')}
+   ${['input','output'].map(name=>`<div class="interface-field" data-interface="${name}"><label>${name==='input'?'Interfaz de entrada':'Interfaz de salida'}</label><input type="hidden" name="${name}" value="${esc(item[name]||'')}"><details class="protocol-select"><summary class="protocol-toggle">Any</summary><div class="protocol-menu"></div></details></div>`).join('')}
    <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
    <div class="wide" data-nat-target>${input('target','Dirección de traducción',item.target,'text','')}</div>
    <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
@@ -448,6 +447,51 @@ function editRule(i){
  </fieldset>`;
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
+ const interfaceStatus=document.createElement('small');
+ interfaceStatus.setAttribute('role','status');
+ form.querySelector('[data-interface]').append(interfaceStatus);
+ let interfacesLoading=false,interfaceNames=[];
+ function renderInterfaces(){
+  for(const name of ['input','output']){
+   const field=form.elements[name],group=form.querySelector(`[data-interface="${name}"]`);
+   const selected=field.value.split(',').filter(Boolean),menu=group.querySelector('.protocol-menu');
+   group.querySelector('summary').textContent=selected.join(', ')||'Any';
+   const names=[...new Set([...interfaceNames,...selected])];
+   menu.innerHTML=[['','Any'],['None','None'],...names.map(value=>[value,value+(interfaceNames.includes(value)?'':' (no disponible)')])].map(([value,label])=>`<label class="ct-option"><input type="checkbox" value="${esc(value)}" ${value===''?!selected.length?'checked':'':selected.includes(value)?'checked':''} ${field.readOnly?'disabled':''}><span>${esc(label)}</span></label>`).join('');
+   group.querySelector('summary').setAttribute('aria-disabled',String(field.readOnly));
+  }
+ }
+ async function refreshInterfaces(){
+  if(interfacesLoading||ruleEditor!==form||!form.isConnected)return;
+  interfacesLoading=true;
+  try{
+   const result=await api('interfaces');
+   if(ruleEditor!==form)return;
+   if(!Array.isArray(result.interfaces))throw Error('Respuesta inválida');
+   interfaceNames=result.interfaces;
+   renderInterfaces();
+   interfaceStatus.textContent='';
+  }catch(error){
+   if(ruleEditor===form)interfaceStatus.textContent='No se pudo actualizar la lista de interfaces. Vuelve a abrir el selector para reintentar.';
+  }finally{interfacesLoading=false}
+ }
+ for(const name of ['input','output']){
+  const field=form.elements[name],group=form.querySelector(`[data-interface="${name}"]`),details=group.querySelector('details');
+  details.addEventListener('toggle',()=>{if(details.open)refreshInterfaces()});
+  group.addEventListener('change',event=>{
+   const option=event.target;
+   if(option.type!=='checkbox'||field.readOnly)return;
+   if(!option.value||option.value==='None')field.value='';
+   else{
+    const values=new Set(field.value.split(',').filter(Boolean));
+    if(option.checked)values.add(option.value);else values.delete(option.value);
+    field.value=[...values].join(',');
+   }
+   renderInterfaces();
+  });
+ }
+ renderInterfaces();
+ refreshInterfaces();
  const {chain,action:act,target}=form.elements;
  const flagsField=form.querySelector('.tcp-flags-field'),flagsSelect=flagsField.querySelector('details'),flagOptions=[...flagsField.querySelectorAll('input')];
  function updateFlagSummary(){
@@ -490,7 +534,8 @@ function editRule(i){
   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
   if(!allowed.includes(act.value))act.value=allowed[0];
   if(!['snat','dnat'].includes(act.value))target.value='';
-  for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable)field.value='';}
+  for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable){field.value='';form.querySelector(`[data-interface="${field.name}"] details`).open=false;}}
+  renderInterfaces();
   target.closest('[data-nat-target]').hidden=!['snat','dnat'].includes(act.value);
  }
  chain.onchange=act.onchange=updateAction;
@@ -601,6 +646,7 @@ function editRule(i){
   const snapshot=JSON.stringify(draft);
   try{
    const data=Object.fromEntries(new FormData(form));
+   for(const key of ['input','output']){const value=data[key].trim();data[key]=['any','none'].includes(value.toLowerCase())?'':value;}
    data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
    delete data.ctAny;delete data.ctNone;delete data.protocol;delete data.tcpFlag;
    data.tcp_flags=flagsField.hidden?[]:flagOptions.filter(input=>input.checked).map(input=>input.value);

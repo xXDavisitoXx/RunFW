@@ -166,7 +166,11 @@ fn import_match(rule: &mut Rule, value: &Value) -> Option<()> {
             "oifname" => &mut rule.output,
             _ => return None,
         };
-        let name = right.as_str()?;
+        let name = if let Some(names) = right.get("set") {
+            names.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?.join(",")
+        } else {
+            right.as_str()?.to_owned()
+        };
         if op != "==" || !field.is_empty() || name.is_empty() {
             return None;
         }
