@@ -177,8 +177,13 @@ async fn request(
     let mut a = app.auth.lock().await;
     if op == "me" {
         let user = a.session(sid).ok();
-        let profile = user.as_ref().map(|u| a.preferences(&u.name)).transpose()?.unwrap_or_else(|| json!({}));
-        return Ok(Json(json!({"setup":a.setup,"user":user.map(|u|json!({"name":u.name,"role":u.role,"csrf":u.csrf,"preferences":profile}))})).into_response());
+        let profile = if let Some(user) = user {
+            json!({"name":user.name,"role":user.role,"csrf":user.csrf,
+                "preferences":a.preferences(&user.name)?,"language":a.language(&user.name)?})
+        } else {
+            Value::Null
+        };
+        return Ok(Json(json!({"setup":a.setup,"user":profile})).into_response());
     }
     if matches!(op, "setup" | "login") {
         ensure(
@@ -189,6 +194,11 @@ async fn request(
         let _slot = app.crypto.try_acquire().map_err(|_| "Servidor ocupado")?;
         let role = if op == "setup" {
             a.check_code(val(&v, "code"))?;
+            let language = match v.get("language") {
+                Some(language) => language.as_str().ok_or("Idioma no compatible")?,
+                None => "es",
+            };
+            Auth::validate_language(language)?;
             ensure(pass == val(&v, "repeat"), "Las contraseñas no coinciden")?;
             drop(a);
             let hash = auth::hash(pass.into()).await?;
@@ -207,7 +217,7 @@ async fn request(
                 },
             )
             .await?;
-            a.add(name, "admin", hash)?;
+            a.add(name, "admin", hash, language)?;
             let _ = std::fs::remove_file(app.dir.join("activation"));
             "admin".to_owned()
         } else {
@@ -241,6 +251,10 @@ async fn request(
         a.save_preferences(&user.name, prefs)?;
         return Ok(Json(json!({})).into_response());
     }
+    if op == "language" {
+        a.save_language(&user.name, val(&v, "language"))?;
+        return Ok(Json(json!({})).into_response());
+    }
     if op == "logout" {
         a.logout(sid);
         return Ok((
@@ -262,7 +276,7 @@ async fn request(
             let _slot = app.crypto.try_acquire().map_err(|_| "Servidor ocupado")?;
             ensure(pass == val(&v, "repeat"), "Las contraseñas no coinciden")?;
             let hash = auth::hash(pass.into()).await?;
-            app.auth.lock().await.add(name, val(&v, "role"), hash)?;
+            app.auth.lock().await.add(name, val(&v, "role"), hash, "es")?;
             json!({})
         }
         "remove_user" => {
@@ -377,6 +391,7 @@ fn router(app: Shared, bound: Listen) -> Router {
     Router::new()
     .route("/",get(||async{axum::response::Html(include_str!("../web/index.html"))}))
     .route("/app.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/app.js"))}))
+    .route("/i18n.js",get(||async{([(header::CONTENT_TYPE,"text/javascript; charset=utf-8")],include_str!("../web/i18n.js"))}))
     .route("/app.css",get(||async{([(header::CONTENT_TYPE,"text/css")],include_str!("../web/app.css"))}))
     .route("/api",post(api)).layer(DefaultBodyLimit::max(524288))
     .layer(Extension(bound))

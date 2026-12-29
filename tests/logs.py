@@ -20,6 +20,7 @@ checks = r"""
 const assert=(condition,message)=>{if(!condition)throw Error(message)};
 const errors=[];window.addEventListener('error',e=>errors.push(e.message));
 (async()=>{
+ setLocale('es');
  user={name:'Test',role:'admin',preferences:{}};
  draft={objects:[
   {id:'host',name:'Servidor web',kind:'address',value:'192.0.2.10',icon:'service',color:'green'},
@@ -106,12 +107,13 @@ const errors=[];window.addEventListener('error',e=>errors.push(e.message));
 with tempfile.TemporaryDirectory(prefix="runfw-logs-") as tmp:
     base = Path(tmp)
     (base / "app.js").write_text(app)
+    (base / "i18n.js").write_text((Path(__file__).resolve().parents[1] / "web/i18n.js").read_text())
     (base / "checks.js").write_text(checks)
     (base / "app.css").write_text((Path(__file__).resolve().parents[1] / "web/app.css").read_text())
     html = base / "index.html"
     html.write_text('<!doctype html><link rel="stylesheet" href="app.css"><main id="root"></main><dialog id="dialog"></dialog>'
                     '<div id="toast" hidden></div><pre id="result">PENDING</pre>'
-                    '<script src="app.js"></script><script src="checks.js"></script>')
+                    '<script src="i18n.js"></script><script src="app.js"></script><script src="checks.js"></script>')
     if "webkit" in Path(browser).name:
         result = subprocess.run([browser, html.as_uri()], capture_output=True, text=True, timeout=30)
         if result.returncode or '<pre id="result">PASS:' not in result.stdout:

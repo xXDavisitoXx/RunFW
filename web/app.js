@@ -34,6 +34,8 @@ const button=(id,label,k='',cls='',disabled=false,title=label)=>`<button type="b
 const mini=(id,k,title,off=false)=>button(id,'',k,'bare',off,title);
 const input=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type="${type}" name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const select=(key,label,values,current)=>`<label>${label}<select name="${key}">${values.map(v=>{const [key,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(key)}" ${current===key?'selected':''}>${esc(label)}</option>`}).join('')}</select></label>`;
+const localizedOptions=options=>options.map(([key,label])=>[key,t(label)]);
+const languageSelect=()=>select('language',t("Idioma"),Object.entries(languageNames),locale);
 const chainInfo={prerouting:'Antes de decidir el destino del tráfico',input:'Tráfico dirigido al equipo',forward:'Tráfico que atraviesa el equipo',output:'Tráfico enviado por el equipo',postrouting:'Después de decidir la ruta, justo antes de salir del equipo'};
 const portProtocols=[['tcp','TCP'],['udp','UDP'],['sctp','SCTP · señalización telefónica'],['dccp','DCCP · multimedia']];
 const networkProtocols=[['icmp','ICMP · ping, traceroute y errores'],['igmp','IGMP · multicast'],['esp','ESP · IPsec'],['ah','AH · IPsec'],['gre','GRE · túneles'],['ipip','IPIP · túneles']];
@@ -41,10 +43,10 @@ const tcpFlags=[['fin','Fin de transmisión'],['syn','Inicia conexión'],['rst',
 const protocolLabels=Object.fromEntries([...portProtocols,...networkProtocols].map(([key,label])=>[key,label.split(' · ')[0]]));
 const empty=(title,text,k='policy')=>`<div class="empty">${icon(k)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p></div>`;
 const brand=`<div class="brand">${icon('shield')}<span>RunFW</span></div>`;
-const theme=()=>mini('theme',document.documentElement.classList.contains('dark')?'sun':'moon','Cambiar tema');
+const theme=()=>mini('theme',document.documentElement.classList.contains('dark')?'sun':'moon',t("Cambiar tema"));
 const pages={dashboard:'Dashboard',policy:'Políticas',objects:'Objetos',logs:'Logs',history:'Historial',settings:'Ajustes'};
-const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${ph}" aria-label="${ph}">`;
-const date=t=>new Date(t*1000).toLocaleString('es-ES');
+const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">`;
+const date=ts=>new Date(ts*1000).toLocaleString(locale);
 const table=(fields,rows,id='')=>{
  const key=`runfwTableWidths:${id||fields.join('|')}`;
  let widths=user?.preferences?.columnWidths?.[id]||{};
@@ -59,7 +61,7 @@ const table=(fields,rows,id='')=>{
   const found=[...cells.matchAll(/<td data-col="(\d+)"[^>]*>[\s\S]*?<\/td>/g)],byIndex=new Map(found.map(m=>[Number(m[1]),m[0]]));
   return found.length===fields.length?start+order.map(i=>byIndex.get(i)).join('')+end:whole;
  });
- return `<div class="scroll"><table class="resizable-table" data-table-id="${esc(id)}" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''} ${id==='events'&&logView.sortColumn===i?`aria-sort="${logView.sortDirection==='asc'?'ascending':'descending'}"`:''}>${id==='events'?`<button type="button" class="log-sort ${logView.sortColumn===i?'active':''}" data-op="logSort:${i}" aria-label="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}" title="Ordenar ${esc(fields[i])} ${logView.sortColumn===i&&logView.sortDirection==='asc'?'descendente':'ascendente'}"><span>${fields[i]}</span><span class="log-sort-arrow ${logView.sortColumn===i&&logView.sortDirection==='asc'?'ascending':''}" aria-hidden="true">▾</span></button>`:fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="Cambiar ancho de columna" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
+ return `<div class="scroll"><table class="resizable-table" data-table-id="${esc(id)}" data-width-key="${esc(key)}" ${reorder?'data-reorderable="true"':''}><colgroup>${order.map(i=>`<col data-column="${i}" style="width:${Number(widths[i])||defaults[i]||130}px">`).join('')}</colgroup><thead><tr>${order.map(i=>`<th ${reorder?`draggable="true" data-column="${i}"`:''} ${id==='events'&&logView.sortColumn===i?`aria-sort="${logView.sortDirection==='asc'?'ascending':'descending'}"`:''}>${id==='events'?`<button type="button" class="log-sort ${logView.sortColumn===i?'active':''}" data-op="logSort:${i}" aria-label="${esc(t("Ordenar {0} {1}",fields[i],t(logView.sortColumn===i&&logView.sortDirection==='asc'?"descendente":"ascendente")))}" title="${esc(t("Ordenar {0} {1}",fields[i],t(logView.sortColumn===i&&logView.sortDirection==='asc'?"descendente":"ascendente")))}"><span>${fields[i]}</span><span class="log-sort-arrow ${logView.sortColumn===i&&logView.sortDirection==='asc'?'ascending':''}" aria-hidden="true">▾</span></button>`:fields[i]}<span class="col-resizer" data-column="${i}" role="separator" aria-orientation="vertical" aria-label="${esc(t("Cambiar ancho de columna"))}" tabindex="0"></span></th>`).join('')}</tr></thead><tbody id="${id}">${reorderRows}</tbody></table></div>`
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
@@ -68,7 +70,7 @@ let externalRequest,externalError='';
 let dashboardRequest,dashboardData,dashboardError;
 const collapsedChains={filter:new Set(),nat:new Set()};
 let preferenceTimer;
-function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
+function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(t("No se guardaron las preferencias: {0}",e.message))),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
 function notice(message){
  const box=$('#toast');
@@ -77,27 +79,44 @@ function notice(message){
 }
 async function api(op,args={}){
  const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-RunFW':'1','X-CSRF-Token':user?.csrf||''},body:JSON.stringify({op,...args})});
- const data=await r.json().catch(()=>({error:`Error HTTP ${r.status}`}));
+ const data=await r.json().catch(()=>({error:t("Error HTTP {0}",r.status)}));
  if(r.status===401){user=null;ruleEditor=null;dlg.close();gate(false)}
- if(!r.ok)throw Error(data.error||'No se pudo completar la operación');
+ if(!r.ok)throw Error(t(data.error||"No se pudo completar la operación"));
  return data;
 }
 function gate(setup){
- root.innerHTML=`<div class="gate"><section class="intro">${brand}<div><h1>Tu firewall,<br>regla a regla.</h1><p>Administra las políticas de nftables y revisa el tráfico desde una única consola.</p></div>
+ root.innerHTML=`<div class="gate"><section class="intro">${brand}<div><h1>${t("Tu firewall,")}<br>${t("regla a regla.")}</h1><p>${t("Administra las políticas de nftables y revisa el tráfico desde una única consola.")}</p></div>
  <svg class="art" viewBox="0 0 400 150"><path d="M10 30h80l50 45h120l50-45h80M10 120h80l50-45m120 0 50 45h80M10 75h380" opacity=".55"/>
  ${[10,390].map(x=>[30,75,120].map(y=>`<circle cx="${x}" cy="${y}" r="5"/>`).join('')).join('')}
  <circle cx="200" cy="75" r="65" fill="#16395f" stroke-opacity=".35"/><circle cx="200" cy="75" r="51" stroke-opacity=".5"/><path transform="translate(164 39) scale(3)" d="${paths.shield}"/></svg>
  <small>LINUX &nbsp; / &nbsp; NFTABLES</small></section>
- <section class="gateform"><div class="theme">${theme()}</div><form id="auth" class="stack"><div class="eyebrow">RunFW · HTTPS</div><h1>${setup?'Configura tu consola':'Iniciar sesión'}</h1>
- ${setup?`<p class="muted">Comprueba la huella SHA-256 en la consola local antes de introducir el código de activación.</p>${input('code','Código de activación','','password','required autocomplete="off"')}`:''}
- ${input('name','Usuario','','text','required maxlength="40" autocomplete="username"')}${input('password','Contraseña','','password',`required autocomplete="${setup?'new':'current'}-password"`)}
- ${setup?input('repeat','Repetir contraseña','','password','required autocomplete="new-password"')+'<small>Al menos 12 caracteres, una mayúscula, una minúscula y un símbolo.</small>':''}
- <button class="primary">${setup?'Crear administrador':'Entrar'}</button></form></section></div>`;
- $('#auth').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget;const b=f.querySelector('button');b.disabled=true;try{await api(setup?'setup':'login',Object.fromEntries(new FormData(f)));await start()}catch(e){notice(e.message)}finally{b.disabled=false}};
+ <section class="gateform"><div class="theme">${theme()}</div><form id="auth" class="stack"><div class="eyebrow">RunFW · HTTPS</div><h1>${setup?t("Configura tu consola"):t("Iniciar sesión")}</h1>
+ ${setup?`${languageSelect()}<p class="muted">${t("Comprueba la huella SHA-256 en la consola local antes de introducir el código de activación.")}</p>${input('code',t("Código de activación"),'','password','required autocomplete="off"')}`:''}
+ ${input('name',t("Usuario"),'','text','required maxlength="40" autocomplete="username"')}${input('password',t("Contraseña"),'','password',`required autocomplete="${setup?'new':'current'}-password"`)}
+ ${setup?input('repeat',t("Repetir contraseña"),'','password','required autocomplete="new-password"')+`<small>${t("Al menos 12 caracteres, una mayúscula, una minúscula y un símbolo.")}</small>`:''}
+ <button class="primary">${setup?t("Crear administrador"):t("Entrar")}</button></form></section></div>`;
+ const form=$('#auth'),language=form.elements.namedItem('language');
+ if(language)language.onchange=()=>{
+  const {language:next,...values}=Object.fromEntries(new FormData(form));
+  setLocale(next);
+  gate(true);
+  const updated=$('#auth');
+  for(const [name,value] of Object.entries(values))updated.elements.namedItem(name).value=value;
+  updated.elements.namedItem('language').focus();
+ };
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  const data=Object.fromEntries(new FormData(form)),submit=form.querySelector('button');
+  submit.disabled=true;
+  if(language)language.disabled=true;
+  try{await api(setup?'setup':'login',data);await start()}catch(e){notice(e.message)}
+  finally{submit.disabled=false;if(language)language.disabled=false}
+ };
 }
 async function start(){
  const me=await api('me');user=me.user;
  if(!user)return gate(me.setup);
+ setLocale(user.language);
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='dashboard';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
@@ -122,7 +141,7 @@ async function loadExternalInventory(){
  try{
   const inventory=await request;
   if(externalRequest!==request)return;
-  if(!Array.isArray(inventory?.nftables))throw Error('Respuesta nft inválida');
+  if(!Array.isArray(inventory?.nftables))throw Error(t("Respuesta nft inválida"));
   externalInventory=inventory;
  }catch(error){
   if(externalRequest!==request)return;
@@ -159,13 +178,13 @@ const isGroup=o=>['address-group','service-group'].includes(o.kind);
 const isAddress=o=>['address','address-group'].includes(o.kind);
 const isPortService=o=>['tcp','udp','tcp-udp','sctp','dccp','service-group'].includes(o.kind);
 const objectSummary=o=>isGroup(o)?(o.members||[]).map(id=>draft.objects.find(member=>member.id===id)?.name||id).join(', '):isAddress(o)?o.value:o.kind.toUpperCase()+' '+o.value;
-const objectTags=o=>o.tags?.length?`<small class="object-tags">Tags: ${esc(o.tags.join(', '))}</small>`:'';
+const objectTags=o=>o.tags?.length?`<small class="object-tags">${t("Tags:")} ${esc(o.tags.join(', '))}</small>`:'';
 function parseObjectTags(value){
  const seen=new Set(),tags=value.split(',').map(tag=>tag.trim()).filter(Boolean).filter(tag=>{const key=tag.toLowerCase();if(seen.has(key))return false;seen.add(key);return true});
- if(tags.length>32||tags.some(tag=>Array.from(tag).length>40||/[\u0000-\u001f\u007f-\u009f]/.test(tag)))throw Error('Tags inválidas: máximo 32 por objeto y 40 caracteres por Tag, sin caracteres de control.');
+ if(tags.length>32||tags.some(tag=>Array.from(tag).length>40||/[\u0000-\u001f\u007f-\u009f]/.test(tag)))throw Error(t("Tags inválidas: máximo 32 por objeto y 40 caracteres por Tag, sin caracteres de control."));
  return tags;
 }
-const objectType=o=>({'address-group':'Grupo IP','service-group':'Grupo de servicios',address:'Equipo / red'}[o.kind]||o.kind.toUpperCase());
+const objectType=o=>({'address-group':t("Grupo IP"),'service-group':t("Grupo de servicios"),address:t("Equipo / red")}[o.kind]||o.kind.toUpperCase());
 function uses(o){
  const related=new Set([o.id]);
  let count;
@@ -186,23 +205,23 @@ function ruleOrigin(rule){
 function render(){
  clearTimeout(logView.timer);if(page!=='logs'){logView.request++;logView.busy=false}
  const sync=state?.sync||'error';
- const status=!state?'Sin conexión con el motor':{editor:'Editor local · sin aplicar',ok:hasExternalPolicy()?'Conectado · políticas existentes detectadas':'Conectado · firewall sincronizado',drift:'Conectado · cambios externos detectados',error:'Motor conectado · nftables no disponible'}[sync];
+ const status=!state?t("Sin conexión con el motor"):{editor:t("Editor local · sin aplicar"),ok:hasExternalPolicy()?t("Conectado · políticas existentes detectadas"):t("Conectado · firewall sincronizado"),drift:t("Conectado · cambios externos detectados"),error:t("Motor conectado · nftables no disponible")}[sync];
  const reviewing=hasExternalPolicy();
  const detail=state?.sync_detail||stateError;
  const statusStyle=sync==='error'?'red':sync==='ok'&&!reviewing?'green':'amber';
  const waiting=state?.pending;
- root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?'Expandir barra lateral':'Reducir barra lateral')}</div><small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
- <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit','Cerrar sesión')}</div></aside>
- <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh','Recargar')}${theme()}</div></header>
+ root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?t("Expandir barra lateral"):t("Reducir barra lateral"))}</div><small>${t("ADMINISTRACIÓN")}</small>${Object.entries(pages).filter(([id])=>!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,t(label),id,page===id?'active':'')).join('')}
+ <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit',t("Cerrar sesión"))}</div></aside>
+ <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh',t("Recargar"))}${theme()}</div></header>
  <div class="content">
- ${waiting?`<div class="banner row"><strong>Política temporal hasta ${date(waiting.until)}. Confirma desde una conexión HTTPS nueva.</strong><div>${button('cancel','Revertir ahora','','',!canApply())}${button('confirm','Confirmar','','primary',!canApply())}</div></div>`:''}
- ${!state?`<div class="banner"><strong>No hay conexión con el motor de RunFW.</strong> Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
- ${state&&sync==='error'?`<div class="banner"><strong>La consola está conectada, pero nftables no responde.</strong> Comprueba que nft esté instalado y que el servicio del motor tenga permisos para consultar el firewall.${detail?`<p class="muted">Detalle: ${esc(detail)}</p>`:''}</div>`:''}
- ${state&&sync==='drift'?`<div class="banner warning"><strong>La consola está conectada.</strong> La tabla inet ${esc(state.managed_table||'runfw')} tiene cambios externos. Revisa el firewall antes de aplicar cambios.</div>`:''}
- ${page==='policy'&&reviewing?`<div class="banner"><strong>Políticas existentes de nftables.</strong> Las reglas detectadas están en naranja y las de la plantilla en verde. Las reglas que no se pueden importar se marcan «Encontrada existente».</div>`:''}
- ${page==='policy'&&state?.discovery_detail?`<div class="banner warning"><strong>No se pudo consultar la política existente.</strong> ${esc(state.discovery_detail)}</div>`:''}
- <div class="row"><div><h1>${pages[page]}</h1><small>${page==='dashboard'?'Aciertos acumulados de las reglas activas':dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
- ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy','Defecto','refresh','',!edit()||!state?.default_policy):''}${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
+ ${waiting?`<div class="banner row"><strong>${t("Política temporal hasta {0}. Confirma desde una conexión HTTPS nueva.",date(waiting.until))}</strong><div>${button('cancel',t("Revertir ahora"),'','',!canApply())}${button('confirm',t("Confirmar"),'','primary',!canApply())}</div></div>`:''}
+ ${!state?`<div class="banner"><strong>${t("No hay conexión con el motor de RunFW.")}</strong> ${t("Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.")}${detail?`<p class="muted">${t("Detalle:")} ${esc(detail)}</p>`:''}</div>`:''}
+ ${state&&sync==='error'?`<div class="banner"><strong>${t("La consola está conectada, pero nftables no responde.")}</strong> ${t("Comprueba que nft esté instalado y que el servicio del motor tenga permisos para consultar el firewall.")}${detail?`<p class="muted">${t("Detalle:")} ${esc(detail)}</p>`:''}</div>`:''}
+ ${state&&sync==='drift'?`<div class="banner warning"><strong>${t("La consola está conectada.")}</strong> ${t("La tabla inet {0} tiene cambios externos. Revisa el firewall antes de aplicar cambios.",esc(state.managed_table||'runfw'))}</div>`:''}
+ ${page==='policy'&&reviewing?`<div class="banner"><strong>${t("Políticas existentes de nftables.")}</strong> ${t("Las reglas detectadas están en naranja y las de la plantilla en verde. Las reglas que no se pueden importar se marcan «Encontrada existente».")}</div>`:''}
+ ${page==='policy'&&state?.discovery_detail?`<div class="banner warning"><strong>${t("No se pudo consultar la política existente.")}</strong> ${esc(state.discovery_detail)}</div>`:''}
+ <div class="row"><div><h1>${t(pages[page])}</h1><small>${page==='dashboard'?t("Aciertos acumulados de las reglas activas"):dirty?t("Borrador sin guardar"):state?.staged?t("Actualización pendiente"):waiting?t("Esperando confirmación"):t("Sin cambios pendientes")}</small></div>
+ ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy',t("Defecto"),'refresh','',!edit()||!state?.default_policy):''}${button('discard',t("Descartar"),'trash','',!edit()||!dirty)}${button('revert',t("Revert"),'back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update',t("Guardar política"),'save','',!edit()||!dirty)}${button('apply',t("Apply"),'apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
  else if(page==='objects')objects();
@@ -210,7 +229,7 @@ function render(){
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
- return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar por nombre, valor o Tags…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
+ return `<section class="panel"><div class="row bar"><h3>${t("Explorer")}</h3>${mini('object','plus',t("Crear objeto"),!edit())}</div><div class="bar">${search('explorer',t("Buscar por nombre, valor o Tags…"))}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty(t("Sin objetos"),t("Crea un objeto o un grupo con +"),'objects')}</div></section>`;
 }
 const natActions={
  prerouting:['dnat','redirect'],
@@ -222,9 +241,9 @@ const isNatRule=rule=>(natActions[rule.chain]||[]).includes(rule.action);
 const filterActions=chain=>['prerouting','postrouting'].includes(chain)?['accept','drop']:['accept','drop','reject'];
 
 function policy(){
- const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON Actual')}${button('previousPreview','JSON Anterior','','',!state?.previous,state?.previous?'JSON Anterior':'Aún no hay una revisión anterior guardada')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
+ const tabs=`<div class="tabs">${button('tab:filter',t("Access Control"),'',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external',t("nftables existente"),'',tab==='external'?'active':''):''}${button('preview',t("JSON Actual"))}${button('previousPreview',t("JSON Anterior"),'','',!state?.previous,state?.previous?t("JSON Anterior"):t("Aún no hay una revisión anterior guardada"))}${button('compare',t("Comparar"))}${button('defaults',t("Cadenas"))}</div>`;
  if(tab==='external'){
-  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><section class="panel">${tabs}<div class="row bar"><h3>Reglas activas de nftables</h3>${mini('explorer','panel','Explorer')}</div>${externalPolicy()}</section>${explorer?explorerPanel():''}</div>`;
+  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><section class="panel">${tabs}<div class="row bar"><h3>${t("Reglas activas de nftables")}</h3>${mini('explorer','panel',t("Explorer"))}</div>${externalPolicy()}</section>${explorer?explorerPanel():''}</div>`;
   return;
  }
  const hooks=tab==='filter'?Object.keys(chainInfo):Object.keys(natActions);
@@ -242,17 +261,17 @@ function policy(){
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
   const collapsed=collapsedChains[tab].has(h);
-  return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?'Desplegar':'Contraer'} ${h.toUpperCase()}" title="${collapsed?'Desplegar':'Contraer'} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${chainInfo[h]}</small></button></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${collapsed?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?' · Off':''}${r.origin?`<small class="rule-origin">${r.origin==='template'?'Plantilla':esc(sources.get(r.id)||'De nftables')}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>TCP flags: ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up','Subir',!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down','Bajar',!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?'Ver regla':'Editar regla')}${mini('deleteRule:'+r.i,'trash','Eliminar',!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">Encontrada existente</small></td><td>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}${mini('removeNative:'+index,'trash','Quitar del borrador',!edit())}</td></tr>`).join('');
+  return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}" title="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${t(chainInfo[h])}</small></button></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${collapsed?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?" "+t("· Off"):''}${r.origin?`<small class="rule-origin">${r.origin==='template'?t("Plantilla"):esc(sources.get(r.id)||t("De nftables"))}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>${t("TCP flags:")} ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up',t("Subir"),!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down',t("Bajar"),!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?t("Ver regla"):t("Editar regla"))}${mini('deleteRule:'+r.i,'trash',t("Eliminar"),!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">${t("Encontrada existente")}</small></td><td>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}${mini('removeNative:'+index,'trash',t("Quitar del borrador"),!edit())}</td></tr>`).join('');
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  ${tabs}
- <div class="row bar"><div class="actions">${search('rules','Buscar reglas…')}${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}${button('importPolicies','Importar Políticas','down','',!edit())}${button('exportPolicies','Exportar Políticas','up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel','Explorer')}</div></div>
- ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
- ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
- <div class="bar muted">Default Rule · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
+ <div class="row bar"><div class="actions">${search('rules',t("Buscar reglas…"))}${button('rule',t("Añadir regla"),'plus','primary',!edit())}${button('resetView',t("Restablecer vista"),'refresh')}${button('importPolicies',t("Importar Políticas"),'down','',!edit())}${button('exportPolicies',t("Exportar Políticas"),'up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel',t("Explorer"))}</div></div>
+ ${table(['Nº',t("Nombre"),t("Comentario"),t("Aciertos"),t("Origen"),t("Destino"),t("Servicio"),t("Estado"),t("Acción"),t("Log"),''],rows,'rules')}
+ ${rows?'':empty(t("Sin reglas en esta vista"),t("Añade la primera regla de la política."))}
+ <div class="bar muted">${t("Default Rule")} · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
- <section class="panel rule-details"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">${r.family?`Familia: ${r.family==='ip'?'IPv4':'IPv6'} · `: ''}Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
+ <section class="panel rule-details"><div class="bar"><h3>${t("Detalles de la regla")}</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">${r.family?`${t("Familia:")} ${r.family==='ip'?'IPv4':'IPv6'} · `: ''}${t("Entrada:")} ${esc(r.input||'Any')} · ${t("Salida:")} ${esc(r.output||'Any')} · ${t("Traducción:")} ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs',t("Consultar logs"),'logs'):''}</div>`:t("Selecciona una regla para consultar sus interfaces, comentario e identificador.")}</div></section></div>${explorer?explorerPanel():''}</div>`;
  if(ruleEditor?.dataset.policyTab===tab)$('#rule-editor-slot').append(ruleEditor);
 }
 function existingRules(external=state?.external){
@@ -269,11 +288,11 @@ function existingRules(external=state?.external){
  });
 }
 function externalPolicy(){
- if(externalError)return empty('No se pudo consultar nftables',externalError);
- if(!externalInventory)return '<p class="pad muted" role="status">Consultando nftables…</p>';
+ if(externalError)return empty(t("No se pudo consultar nftables"),externalError);
+ if(!externalInventory)return `<p class="pad muted" role="status">${t("Consultando nftables…")}</p>`;
  const rows=externalInventory.nftables;
  const tables=rows.flatMap(row=>row.table?[row.table]:[]);
- if(!tables.length)return empty('Sin tablas activas','nftables no tiene tablas cargadas.');
+ if(!tables.length)return empty(t("Sin tablas activas"),t("nftables no tiene tablas cargadas."));
  const key=(family,table,chain)=>JSON.stringify([family,table,chain]);
  const byChain=new Map(),byTable=new Map(),objects=new Map();
  for(const entry of existingRules(externalInventory)){
@@ -294,17 +313,17 @@ function externalPolicy(){
   ${(byTable.get(key(table.family,table.name))||[]).map(chain=>{
    const rules=byChain.get(key(chain.family,chain.table,chain.name))||[];
    return `<details class="external-chain" ${rules.length?'open':''}>
-    <summary><strong>${esc(chain.name)}</strong>${chain.hook?` · ${esc(chain.hook)} · prioridad ${esc(chain.prio)}`:''}${chain.policy?` · política ${esc(chain.policy)}`:''}</summary>
-    ${rules.length?`<ol>${rules.map(({index,rule,template})=>`<li class="external-rule ${highlight?(template?'origin-template':'origin-external'):''}"><div class="row"><strong>${esc(template?.name||rule.comment||nativeExpressions(rule))}</strong>${mini('nativeRule:'+index,'policy','Ver regla de nftables')}</div></li>`).join('')}</ol>`:''}
+    <summary><strong>${esc(chain.name)}</strong>${chain.hook?` · ${esc(chain.hook)} · ${t("prioridad")} ${esc(chain.prio)}`:''}${chain.policy?` · ${t("política")} ${esc(chain.policy)}`:''}</summary>
+    ${rules.length?`<ol>${rules.map(({index,rule,template})=>`<li class="external-rule ${highlight?(template?'origin-template':'origin-external'):''}"><div class="row"><strong>${esc(template?.name||rule.comment||nativeExpressions(rule))}</strong>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}</div></li>`).join('')}</ol>`:''}
    </details>`;
   }).join('')}
-  ${objects.has(key(table.family,table.name))?`<details class="external-chain"><summary>Objetos de la tabla</summary><pre>${esc(JSON.stringify(objects.get(key(table.family,table.name)),null,2))}</pre></details>`:''}
+  ${objects.has(key(table.family,table.name))?`<details class="external-chain"><summary>${t("Objetos de la tabla")}</summary><pre>${esc(JSON.stringify(objects.get(key(table.family,table.name)),null,2))}</pre></details>`:''}
  </details>`).join('')}</div>`;
 }
 const nativeExpressions=rule=>(rule.expr||[]).map(expr=>Object.keys(expr).join(', ')).join(' · ');
 function objects(){
- const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<span><strong>${esc(o.name)}</strong>${objectTags(o)}</span></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
- $('#view').innerHTML=`<div class="panel"><div class="bar row"><div class="actions"><h2>Explorer</h2>${search('objs','Buscar por nombre, valor o Tags…')}</div><div class="actions">${button('importObjects','Importar Objetos','down','',!edit())}${button('exportObjects','Exportar Objetos','up','',!draft.objects.length)}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
+ const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<span><strong>${esc(o.name)}</strong>${objectTags(o)}</span></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit',t("Editar"))}${mini('deleteObject:'+i,'trash',t("Eliminar"),!edit())}</td></tr>`).join('');
+ $('#view').innerHTML=`<div class="panel"><div class="bar row"><div class="actions"><h2>${t("Explorer")}</h2>${search('objs',t("Buscar por nombre, valor o Tags…"))}</div><div class="actions">${button('importObjects',t("Importar Objetos"),'down','',!edit())}${button('exportObjects',t("Exportar Objetos"),'up','',!draft.objects.length)}${button('object',t("Nuevo objeto"),'plus','primary',!edit())}</div></div>${table([t("Objeto"),t("Tipo"),t("Valor"),t("Referencias"),t("Comentario"),''],rows,'objs')}${rows?'':empty(t("Sin objetos"),t("Define equipos, redes, servicios y grupos para reutilizarlos en las reglas."),'objects')}</div>`;
 }
 
 function objectExport(){
@@ -315,7 +334,7 @@ function downloadJson(data,name){
  const link=document.createElement('a');link.href=url;link.download=`runfw-${name}-${new Date().toISOString().slice(0,10)}.json`;
  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-const policyScope=scope=>scope==='nat'?'NAT':'Access Control';
+const policyScope=scope=>scope==='nat'?'NAT':t("Access Control");
 function mapRuleOperands(rule,map){
  const walk=value=>Array.isArray(value)?value.map(walk):map(value);
  const copy=structuredClone(rule);
@@ -323,23 +342,23 @@ function mapRuleOperands(rule,map){
  return copy;
 }
 function policyExport(scope){
- if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
+ if(!['filter','nat'].includes(scope))throw Error(t("Selecciona Access Control o NAT."));
  const rules=draft.rules.filter(r=>!managedWebRule(r)&&isNatRule(r)===(scope==='nat')).map(rule=>mapRuleOperands(rule,value=>{
   if(typeof value!=='string'||value==='')return value;
   const object=draft.objects.find(o=>o.id===value);
-  if(!object)throw Error('La regla hace referencia a un objeto que no existe.');
+  if(!object)throw Error(t("La regla hace referencia a un objeto que no existe."));
   return value;
  }));
  return {format:'runfw-policies',version:2,scope,rules};
 }
 function preparePolicyImport(data,scope){
- if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
- if(data?.format!==undefined&&(data.format!=='runfw-policies'||![1,2].includes(data.version)||data.scope!==scope))throw Error(`El archivo no corresponde a ${policyScope(scope)}. Cada panel importa solo sus políticas.`);
+ if(!['filter','nat'].includes(scope))throw Error(t("Selecciona Access Control o NAT."));
+ if(data?.format!==undefined&&(data.format!=='runfw-policies'||![1,2].includes(data.version)||data.scope!==scope))throw Error(t("El archivo no corresponde a {0}. Cada panel importa solo sus políticas.",policyScope(scope)));
  const source=Array.isArray(data)?{rules:data}:data?.rules?data:data?.staged??data?.active;
- if(!Array.isArray(source?.rules))throw Error('El archivo no contiene políticas de RunFW.');
+ if(!Array.isArray(source?.rules))throw Error(t("El archivo no contiene políticas de RunFW."));
  const ids=new Set(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
  const rules=source.rules.filter(r=>{
-  if(!r||typeof r!=='object'||Array.isArray(r)||typeof r.id!=='string'||!r.id||ids.has(r.id)||typeof r.chain!=='string'||typeof r.action!=='string')throw Error('Archivo de políticas inválido: revisa las reglas y sus identificadores.');
+  if(!r||typeof r!=='object'||Array.isArray(r)||typeof r.id!=='string'||!r.id||ids.has(r.id)||typeof r.chain!=='string'||typeof r.action!=='string')throw Error(t("Archivo de políticas inválido: revisa las reglas y sus identificadores."));
   ids.add(r.id);
   return !managedWebRule(r)&&isNatRule(r)===(scope==='nat');
  }).map(rule=>{
@@ -347,22 +366,22 @@ function preparePolicyImport(data,scope){
    if(value==='')return value;
    let name;
    if(typeof value==='string'){
-    if(!draft.objects.some(o=>o.id===value))throw Error(`Falta el objeto con ID «${value}». Impórtalo primero desde Objetos.`);
+    if(!draft.objects.some(o=>o.id===value))throw Error(t("Falta el objeto con ID «{0}». Impórtalo primero desde Objetos.",value));
     return value;
    }else if(value&&typeof value==='object'&&Object.hasOwn(value,'object')){
-    if(data?.version===2)throw Error('Las políticas de versión 2 deben referenciar objetos por ID.');
-    if(Object.keys(value).length!==1||typeof value.object!=='string')throw Error('Referencia de objeto inválida.');
+    if(data?.version===2)throw Error(t("Las políticas de versión 2 deben referenciar objetos por ID."));
+    if(Object.keys(value).length!==1||typeof value.object!=='string')throw Error(t("Referencia de objeto inválida."));
     name=value.object;
    }else return value;
    const object=draft.objects.find(o=>o.name.toLocaleLowerCase()===name.toLocaleLowerCase());
-   if(!object)throw Error(`Falta el objeto «${name}». Impórtalo primero desde Objetos. No se han importado políticas.`);
+   if(!object)throw Error(t("Falta el objeto «{0}». Impórtalo primero desde Objetos. No se han importado políticas.",name));
    return object.id;
   });
   do{copy.id=newId()}while(usedIds.has(copy.id));usedIds.add(copy.id);
   return copy;
  });
- if(!rules.length)throw Error(`El archivo no contiene reglas para ${policyScope(scope)}.`);
- if(draft.rules.length+rules.length>1000)throw Error('Máximo 1000 reglas en total.');
+ if(!rules.length)throw Error(t("El archivo no contiene reglas para {0}.",policyScope(scope)));
+ if(draft.rules.length+rules.length>1000)throw Error(t("Máximo 1000 reglas en total."));
  const policy=structuredClone(draft);
  for(const rule of rules){
   const end=scope==='filter'?policy.rules.findIndex(r=>r.chain===rule.chain&&['default-input-drop','output-default-allow'].includes(r.id)):-1;
@@ -373,16 +392,16 @@ function preparePolicyImport(data,scope){
 function importPolicies(){
  if(!edit()||!['filter','nat'].includes(tab))return;
  const scope=tab;
- jsonImport(`Importar Políticas · ${policyScope(scope)}`,`<p>Se añadirán únicamente las reglas de ${policyScope(scope)} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.</p><p>Los objetos referenciados deben existir con la misma ID: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.</p>`,data=>preparePolicyImport(data,scope),'reglas');
+ jsonImport(`${t("Importar Políticas")} · ${policyScope(scope)}`,`<p>${t("Se añadirán únicamente las reglas de {0} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.",policyScope(scope))}</p><p>${t("Los objetos referenciados deben existir con la misma ID: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.")}</p>`,data=>preparePolicyImport(data,scope),'reglas');
 }
 function readObjectImport(data){
- if(data?.format!==undefined&&(data.format!=='runfw-objects'||data.version!==1))throw Error('Formato o versión de objetos no compatible.');
+ if(data?.format!==undefined&&(data.format!=='runfw-objects'||data.version!==1))throw Error(t("Formato o versión de objetos no compatible."));
  const source=Array.isArray(data)?data:data?.objects??data?.staged?.objects??data?.active?.objects;
- if(!Array.isArray(source)||!source.length)throw Error('El archivo no contiene objetos de RunFW.');
- if(source.length>2000)throw Error('Máximo 2000 objetos por archivo.');
+ if(!Array.isArray(source)||!source.length)throw Error(t("El archivo no contiene objetos de RunFW."));
+ if(source.length>2000)throw Error(t("Máximo 2000 objetos por archivo."));
  const ids=new Set();
  for(const o of source){
-  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!/^[a-zA-Z0-9-]{1,36}$/.test(o.id)||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.tags!==undefined&&(!Array.isArray(o.tags)||!o.tags.every(tag=>typeof tag==='string')))||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
+  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!/^[a-zA-Z0-9-]{1,36}$/.test(o.id)||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.tags!==undefined&&(!Array.isArray(o.tags)||!o.tags.every(tag=>typeof tag==='string')))||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error(t("Archivo de objetos inválido: revisa los identificadores, nombres y miembros."));
   ids.add(o.id);
  }
  return structuredClone(source);
@@ -395,7 +414,7 @@ function objectImportReview(data){
  return {baseline:JSON.stringify(draft),existing:structuredClone(draft.objects),entries:readObjectImport(data).map(object=>({object,decision:''})),shown:new Set()};
 }
 function prepareObjectImport(data,review=objectImportReview(data)){
- if(review.baseline!==JSON.stringify(draft))throw Error('El borrador ha cambiado. Selecciona de nuevo el archivo para revisar los conflictos.');
+ if(review.baseline!==JSON.stringify(draft))throw Error(t("El borrador ha cambiado. Selecciona de nuevo el archivo para revisar los conflictos."));
  const policy=structuredClone(draft);policy.objects=structuredClone(review.existing);
  const conflicts=[];let count=0,reused=0,discarded=0;
  for(const [index,entry] of review.entries.entries()){
@@ -405,25 +424,25 @@ function prepareObjectImport(data,review=objectImportReview(data)){
   if(at!==-1){
    if(sameImportedObject(policy.objects[at],o)){reused++;continue;}
    if(entry.decision!=='replace'){
-    conflicts.push({index,other:policy.objects[at],reason:'Misma ID con contenido diferente. Elige cuál conservar.'});continue;
+    conflicts.push({index,other:policy.objects[at],reason:t("Misma ID con contenido diferente. Elige cuál conservar.")});continue;
    }
-  }else if(draft.rules.some(rule=>rule.id===o.id))throw Error(`La ID «${o.id}» ya pertenece a una regla.`);
+  }else if(draft.rules.some(rule=>rule.id===o.id))throw Error(t("La ID «{0}» ya pertenece a una regla.",o.id));
   const duplicate=policy.objects.find(other=>other.id!==o.id&&other.name.toLowerCase()===o.name.toLowerCase());
-  if(duplicate){conflicts.push({index,other:duplicate,reason:'Mismo nombre con IDs distintas. Cambia uno de los nombres o descarta el nuevo.'});continue;}
+  if(duplicate){conflicts.push({index,other:duplicate,reason:t("Mismo nombre con IDs distintas. Cambia uno de los nombres o descarta el nuevo.")});continue;}
   if(at===-1)policy.objects.push(o);else policy.objects[at]=o;
   count++;
  }
  const names=new Set();
  for(const o of policy.objects){
-  if(names.has(o.name.toLowerCase()))throw Error('Hay nombres repetidos entre los objetos existentes. Corrige los nombres antes de importar.');
+  if(names.has(o.name.toLowerCase()))throw Error(t("Hay nombres repetidos entre los objetos existentes. Corrige los nombres antes de importar."));
   names.add(o.name.toLowerCase());
  }
- if(policy.objects.length>2000)throw Error('Máximo 2000 objetos en total.');
+ if(policy.objects.length>2000)throw Error(t("Máximo 2000 objetos en total."));
  if(!conflicts.length){
   const ids=new Set(policy.objects.map(o=>o.id));
   for(const o of policy.objects)for(const id of o.members||[])if(!ids.has(id)){
    const index=review.entries.findIndex(entry=>entry.object.id===o.id);
-   const reason=`Al grupo «${o.name}» le falta el miembro con ID «${id}». Edita los miembros o descarta el grupo.`;
+   const reason=t("Al grupo «{0}» le falta el miembro con ID «{1}». Edita los miembros o descarta el grupo.",o.name,id);
    if(index===-1)throw Error(reason);
    if(!conflicts.some(conflict=>conflict.index===index))conflicts.push({index,reason});
   }
@@ -431,8 +450,8 @@ function prepareObjectImport(data,review=objectImportReview(data)){
  return {policy,count,reused,discarded,conflicts};
 }
 function objectConflictFields(o,side,index){
- const kinds=[['address','Equipo o red'],...portProtocols,['tcp-udp','TCP y UDP'],['protocol','Protocolo de red'],['icmpv6','Descubrimiento IPv6'],['address-group','Grupo IP'],['service-group','Grupo de servicios']];
- return `<section class="stack import-object" data-import-side="${side}" data-import-index="${index}"><h3>${side==='existing'?'Objeto existente':'Objeto del archivo'}</h3><label>ID<input value="${esc(o.id)}" readonly></label>${input('name','Nombre',o.name,'text','required maxlength="80"')}${select('kind','Tipo',kinds,o.kind)}${input('value','Valor',o.value,'text','')}<label>Miembros del grupo (IDs separadas por comas)<input name="members" value="${esc((o.members||[]).join(', '))}"></label>${input('tags','Tags',(o.tags||[]).join(', '),'text','')}${select('icon','Icono',objectIcons,o.icon||'')}${select('color','Color',objectColors,o.color||'')}<label>Comentario<textarea name="comment" maxlength="256">${esc(o.comment)}</textarea></label></section>`;
+ const kinds=[['address',t("Equipo o red")],...localizedOptions(portProtocols),['tcp-udp',t("TCP y UDP")],['protocol',t("Protocolo de red")],['icmpv6',t("Descubrimiento IPv6")],['address-group',t("Grupo IP")],['service-group',t("Grupo de servicios")]];
+ return `<section class="stack import-object" data-import-side="${side}" data-import-index="${index}"><h3>${side==='existing'?t("Objeto existente"):t("Objeto del archivo")}</h3><label>ID<input value="${esc(o.id)}" readonly></label>${input('name',t("Nombre"),o.name,'text','required maxlength="80"')}${select('kind',t("Tipo"),kinds,o.kind)}${input('value',t("Valor"),o.value,'text','')}<label>${t("Miembros del grupo (IDs separadas por comas)")}<input name="members" value="${esc((o.members||[]).join(', '))}"></label>${input('tags',t("Tags"),(o.tags||[]).join(', '),'text','')}${select('icon',t("Icono"),localizedOptions(objectIcons),o.icon||'')}${select('color',t("Color"),localizedOptions(objectColors),o.color||'')}<label>${t("Comentario")}<textarea name="comment" maxlength="256">${esc(o.comment)}</textarea></label></section>`;
 }
 function renderObjectImportReview(review,result,refresh){
  const area=$('#objectImportReview');
@@ -444,9 +463,9 @@ function renderObjectImportReview(review,result,refresh){
   const existingIndex=other?review.existing.findIndex(item=>item.id===other.id):-1;
   const incomingIndex=other?review.entries.findIndex(item=>item!==entry&&item.object.id===other.id):-1;
   const sameId=review.existing.some(item=>item.id===o.id);
-  const options=[['',sameId?'Selecciona cuál conservar':'Conservar ambos (resuelve los nombres repetidos)'],['discard','Descartar el nuevo']];
-  if(sameId)options.push(['replace','Usar el importado para esta ID']);
-  return `<article class="stack import-conflict"><strong>${esc(conflict?.reason||'Conflicto revisado')}</strong><div class="split">${other?objectConflictFields(other,existingIndex!==-1?'existing':'incoming',existingIndex!==-1?existingIndex:incomingIndex):'<p>Ya no hay un objeto en conflicto.</p>'}${objectConflictFields(o,'incoming',index)}</div><div data-import-decision="${index}">${select('decision','Decisión',options,entry.decision)}</div>${sameId?'<small>Al usar el importado, los grupos y las reglas que referencian esta ID pasarán a utilizar sus nuevos valores.</small>':''}</article>`;
+  const options=[['',sameId?t("Selecciona cuál conservar"):t("Conservar ambos (resuelve los nombres repetidos)")],['discard',t("Descartar el nuevo")]];
+  if(sameId)options.push(['replace',t("Usar el importado para esta ID")]);
+  return `<article class="stack import-conflict"><strong>${esc(conflict?.reason||t("Conflicto revisado"))}</strong><div class="split">${other?objectConflictFields(other,existingIndex!==-1?'existing':'incoming',existingIndex!==-1?existingIndex:incomingIndex):`<p>${t("Ya no hay un objeto en conflicto.")}</p>`}${objectConflictFields(o,'incoming',index)}</div><div data-import-decision="${index}">${select('decision',t("Decisión"),options,entry.decision)}</div>${sameId?`<small>${t("Al usar el importado, los grupos y las reglas que referencian esta ID pasarán a utilizar sus nuevos valores.")}</small>`:''}</article>`;
  }).join('');
  dlg.classList.toggle('import-review',review.shown.size>0);
  area.onchange=event=>{
@@ -468,34 +487,39 @@ function renderObjectImportReview(review,result,refresh){
 function importObjects(){
  if(!edit())return;
  let review;
- jsonImport('Importar Objetos',`<p>Solo se importarán objetos. Sus IDs y las referencias de los grupos se conservarán. Los objetos idénticos se reutilizarán.</p><p>Si hay conflictos, compara y edita ambos objetos, elige cuál conservar o descarta el nuevo. Nada cambiará hasta confirmar la importación.</p>`,data=>prepareObjectImport(data,review),'objetos',{
+ jsonImport(t("Importar Objetos"),`<p>${t("Solo se importarán objetos. Sus IDs y las referencias de los grupos se conservarán. Los objetos idénticos se reutilizarán.")}</p><p>${t("Si hay conflictos, compara y edita ambos objetos, elige cuál conservar o descarta el nuevo. Nada cambiará hasta confirmar la importación.")}</p>`,data=>prepareObjectImport(data,review),'objetos',{
   read(data){review=objectImportReview(data)},
   render(result,refresh){renderObjectImportReview(review,result,refresh)}
  });
 }
 function jsonImport(title,description,prepare,noun,review={}){
  let data;
- modal(title,`${description}${input('file','Archivo JSON','','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p><div id="objectImportReview" class="stack"></div>`,'Importar',async()=>{
-  if(!edit())throw Error('La política ya no se puede editar.');
-  if(!data)throw Error('Selecciona un archivo JSON válido.');
+ modal(title,`${description}${input('file',t("Archivo JSON"),'','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p><div id="objectImportReview" class="stack"></div>`,t("Importar"),async()=>{
+  if(!edit())throw Error(t("La política ya no se puede editar."));
+  if(!data)throw Error(t("Selecciona un archivo JSON válido."));
   const {policy,count,conflicts}=prepare(data);
-  if(conflicts?.length)throw Error('Resuelve los conflictos antes de importar.');
+  if(conflicts?.length)throw Error(t("Resuelve los conflictos antes de importar."));
   const baseline=JSON.stringify(draft),form=dlg.querySelector('form');
   const controls=[...form.querySelectorAll('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')];
   controls.forEach(control=>control.disabled=true);
   try{await api('preview',{policy})}finally{controls.forEach(control=>control.disabled=false)}
   if(!dlg.open||!form.isConnected)return;
-  if(!edit())throw Error('La política ya no se puede editar.');
-  if(JSON.stringify(draft)!==baseline)throw Error('El borrador ha cambiado durante la validación. Revisa la importación de nuevo.');
+  if(!edit())throw Error(t("La política ya no se puede editar."));
+  if(JSON.stringify(draft)!==baseline)throw Error(t("El borrador ha cambiado durante la validación. Revisa la importación de nuevo."));
   draft=policy;changed();
-  dlg.close();notice(`${count} ${noun} importados. Pulsa «Guardar política» para conservar los cambios.`);
+  dlg.close();notice(t(noun==='reglas'?"Reglas importadas: {0}. Pulsa «Guardar política» para conservar los cambios.":"Objetos importados: {0}. Pulsa «Guardar política» para conservar los cambios.",count));
  });
  const fileInput=dlg.querySelector('[name=file]'),submit=dlg.querySelector('button.primary');
  submit.disabled=true;
  const refresh=()=>{
   const result=prepare(data),pending=result.conflicts?.length||0;
   $('#problem').textContent='';
-  $('#objectImportSummary').textContent=`${result.count} ${noun} para importar${result.reused?`; ${result.reused} ya existentes`:''}${result.discarded?`; ${result.discarded} descartados`:''}${pending?`; ${pending} conflictos pendientes`:''}.`;
+  $('#objectImportSummary').textContent=[
+   t(noun==='reglas'?"Reglas para importar: {0}":"Objetos para importar: {0}",result.count),
+   result.reused&&t("Ya existentes: {0}",result.reused),
+   result.discarded&&t("Descartados: {0}",result.discarded),
+   pending&&t("Conflictos pendientes: {0}",pending)
+  ].filter(Boolean).join(' · ');
   review.render?.(result,()=>{try{refresh()}catch(error){notice(error.message);submit.disabled=true}});
   submit.disabled=pending>0;
  };
@@ -503,8 +527,8 @@ function jsonImport(title,description,prepare,noun,review={}){
   data=undefined;submit.disabled=true;$('#problem').textContent='';$('#objectImportSummary').textContent='';$('#objectImportReview').innerHTML='';dlg.classList.remove('import-review');
   const file=fileInput.files[0];if(!file)return;
   try{
-   if(file.size>5*1024*1024)throw Error('El archivo supera el límite de 5 MB.');
-   let parsed;try{parsed=JSON.parse(await file.text())}catch{throw Error('No se pudo leer el archivo JSON.');}
+   if(file.size>5*1024*1024)throw Error(t("El archivo supera el límite de 5 MB."));
+   let parsed;try{parsed=JSON.parse(await file.text())}catch{throw Error(t("No se pudo leer el archivo JSON."));}
    if(fileInput.files[0]!==file||!fileInput.isConnected)return;
    review.read?.(parsed);data=parsed;refresh();
   }catch(error){if(fileInput.files[0]===file&&fileInput.isConnected)notice(error.message)}
@@ -513,7 +537,7 @@ function jsonImport(title,description,prepare,noun,review={}){
 
 function modal(title,body,save,submit,extraAction=''){
  dlg.classList.remove('import-review');
- dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close','Cerrar')}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${extraAction}${button('close',save?'Cancelar':'Cerrar')}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
+ dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close',t("Cerrar"))}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${extraAction}${button('close',save?t("Cancelar"):t("Cerrar"))}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
  dlg.showModal();
  dlg.querySelector('form').onsubmit=async e=>{
   e.preventDefault();if(!submit)return;
@@ -525,18 +549,18 @@ function modal(title,body,save,submit,extraAction=''){
 function editObject(i){
  const item=draft.objects[i]||{id:newId()};
  const fields=
- select('objectType','Tipo de objeto',[
-  ['address','Equipo o red'],['service','Servicio (puerto)'],
-  ['address-group','Grupo IP'],['service-group','Grupo de servicios']
+ select('objectType',t("Tipo de objeto"),[
+  ['address',t("Equipo o red")],['service','Servicio (puerto)'],
+  ['address-group',t("Grupo IP")],['service-group',t("Grupo de servicios")]
  ],isGroup(item)?item.kind:isPortService(item)?'service':'address')+
- `<div id="objectProtocol">${select('protocol','Protocolo',[...portProtocols,['tcp-udp','TCP y UDP']],item.kind||'tcp')}</div>`+
- `<div class="wide" id="objectValue"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
- `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar por nombre, dirección o Tags…')}<small id=memberSearchStatus role=status></small><div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small>${objectTags(o)}${objectTags(o)}</span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
- `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos por nombre o Tags…')}<small id=parentSearchStatus role=status></small><div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
- `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
- select('color','Color del icono',objectColors,item.color||'');
- const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
- modal(i===undefined?'Crear objeto':'Editar objeto',`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<div class="wide">${input('tags','Tags',(item.tags||[]).join(', '),'text','aria-describedby="objectTagsHelp" placeholder="Ejemplo: producción, oficina, servidores"')}<small id="objectTagsHelp" class="field-help">Separa las Tags con comas. Máximo 32 Tags de 40 caracteres cada una.</small></div><label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
+ `<div id="objectProtocol">${select('protocol',t("Protocolo"),[...localizedOptions(portProtocols),['tcp-udp',t("TCP y UDP")]],item.kind||'tcp')}</div>`+
+ `<div class="wide" id="objectValue"><label id="objectValueLabel">${t("Dirección IP o red")}<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
+ `<div class="wide" id="objectMembers"><label>${t("Miembros del grupo")}</label>${search('groupMembers',t("Buscar por nombre, dirección o Tags…"))}<small id=memberSearchStatus role=status></small><div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small>${objectTags(o)}${objectTags(o)}</span></label>`).join('')}</div><small>${t("Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.")}</small></div>`+
+ `<div class="wide" id="assignGroups"><details><summary>${t("Asignar a grupos")}</summary>${search('assignGroupList',t("Buscar grupos por nombre o Tags…"))}<small id=parentSearchStatus role=status></small><div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></label>`).join('')||`<small>${t("No hay grupos creados. Puedes crearlos después.")}</small>`}</div></details></div>`+
+ `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon',t("Icono"),localizedOptions(objectIcons),item.icon||'')}</div>`+
+ select('color',t("Color del icono"),localizedOptions(objectColors),item.color||'');
+ const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,t("Eliminar objeto"),'trash','danger'):'';
+ modal(i===undefined?t("Crear objeto"):t("Editar objeto"),`<div class="formgrid">${input('name',t("Nombre"),item.name)}${fields}<div class="wide">${input('tags',t("Tags"),(item.tags||[]).join(', '),'text',`aria-describedby="objectTagsHelp" placeholder="${esc(t("Ejemplo: producción, oficina, servidores"))}"`)}<small id="objectTagsHelp" class="field-help">${t("Separa las Tags con comas. Máximo 32 Tags de 40 caracteres cada una.")}</small></div><label class="wide">${t("Comentario")}<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?t("Guardar"):null,async data=>{
   if(!edit())return;
   const copy=structuredClone(draft);
   data.tags=parseObjectTags(data.tags);
@@ -549,7 +573,7 @@ function editObject(i){
   delete data.objectType;delete data.protocol;delete data.member;delete data.parentGroup;
   if(!data.icon)delete data.icon;
   if(!data.color)delete data.color;
-  if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error('Ya existe un objeto con ese nombre. Escribe otro nombre.');
+  if(copy.objects.some(o=>o.id!==item.id&&o.name.toLocaleLowerCase()===data.name.toLocaleLowerCase()))throw Error(t("Ya existe un objeto con ese nombre. Escribe otro nombre."));
   const record={...data,id:item.id};
   if(i===undefined)copy.objects.push(record);else copy.objects[i]=record;
   for(const checkbox of dlg.querySelectorAll('[name=parentGroup]:not(:disabled)')){
@@ -576,7 +600,7 @@ function editObject(i){
    if(allowed)available++;
    if(!row.hidden)visible++;
   }
-  status.textContent=!available?'No hay elementos compatibles. Puedes crearlos después.':!visible?'Sin coincidencias.':'';
+  status.textContent=!available?t("No hay elementos compatibles. Puedes crearlos después."):!visible?t("Sin coincidencias."):'';
  }
  function filterMembers(){
   filterChoices('[data-member-kind]',dlg.querySelector('[data-filter=groupMembers], [data-object-search=groupMembers]'),$('#memberSearchStatus'),row=>row.dataset.memberKind===type.value);
@@ -589,9 +613,9 @@ function editObject(i){
   const service=type.value==='service',group=type.value.endsWith('-group');protocol.hidden=!service;
   $('#objectValue').hidden=group;value.disabled=group||!edit();value.required=!group;
   $('#objectMembers').hidden=!group;
-  $('#objectValueLabel').firstChild.textContent=service?'Puerto o rango de puertos':'Dirección IP o red';
-  $('#objectHelp').textContent=service?'Escribe un puerto (80) o un rango (8000-8080).':'Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.';
-  value.placeholder=service?'Ejemplo: 80 o 8000-8080':'Ejemplo: 192.168.100.20';
+  $('#objectValueLabel').firstChild.textContent=service?t("Puerto o rango de puertos"):t("Dirección IP o red");
+  $('#objectHelp').textContent=service?t("Escribe un puerto (80) o un rango (8000-8080)."):t("Para un equipo, escribe una IP como 192.168.100.20. Para una red, usa 192.168.100.0/24. Para varias IP, sepáralas con comas. No escribas http:// ni el puerto aquí.");
+  value.placeholder=service?t("Ejemplo: 80 o 8000-8080"):t("Ejemplo: 192.168.100.20");
   filterParents();
   filterMembers();updateIcon();
  }
@@ -610,27 +634,27 @@ function editObject(i){
 function operandField(name,label,operand,editable){
  const service=name==='service';
  const reference=typeof operand==='string'?operand:'';
- const examples=service?'Ejemplo: 443 o 5000-5010':'Ejemplo: 192.0.2.10 o 192.0.2.0/24';
+ const examples=service?t("Ejemplo: 443 o 5000-5010"):t("Ejemplo: 192.0.2.10 o 192.0.2.0/24");
  const field=`<div class="operand-field${service?' service-port':''}" ${service?'':'data-operand="'+name+'"'}>
-  <label for="rule-${name}">${service?'Puerto':label}</label>
+  <label for="rule-${name}">${service?t("Puerto"):label}</label>
   <div class="operand-control">
    <input id="rule-${name}" name="${name}" value="${esc(service&&typeof operand==='object'&&operand?.kind==='protocol'?'':operandText(operand))}" data-reference="${esc(reference)}"
-   placeholder="Any o None" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
+   placeholder="${esc(t("Any o None"))}" maxlength="2048" autocomplete="off" aria-describedby="hint-${name}">
    ${service?'':`<button type="button" class="bare" data-picker aria-controls="picker-${name}" aria-expanded="false"
-    aria-label="Elegir ${label.toLowerCase()} en Explorer" title="Elegir en Explorer">${icon('plus')}</button>`}
+    aria-label="${esc(t("Elegir {0} en Explorer",label.toLocaleLowerCase(locale)))}" title="${esc(t("Elegir en Explorer"))}">${icon('plus')}</button>`}
   </div>
   ${!service?`<div class="operand-selections" data-selections="${name}"></div>`:''}
   <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
   <div class="object-picker panel" id="picker-${name}" hidden>
-   <div class="picker-heading"><strong>Explorer</strong><input type="search" placeholder="Buscar por nombre, valor o Tags…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
+   <div class="picker-heading"><strong>${t("Explorer")}</strong><input type="search" placeholder="${esc(t("Buscar por nombre, valor o Tags…"))}" aria-label="${esc(t("Buscar objetos para {0}",label.toLocaleLowerCase(locale)))}"></div>
    <div class="picker-results"></div>
    <p class="muted picker-empty" role="status" hidden></p>
   </div>
  </div>`;
  if(service)return `<div class="service-field" data-operand="service">
   <div class="service-port">${field}</div>
-  <div class="service-protocols"><label>Protocolos</label><details class="protocol-select"><summary class="protocol-toggle">TCP</summary><div class="protocol-menu"><small class="protocol-heading">Con puerto</small>${portProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${label}</span></label>`).join('')}<small class="protocol-heading">Sin puerto</small>${networkProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${label}</span></label>`).join('')}</div></details></div>
-  <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="Elegir Puerto en Explorer" title="Elegir en Explorer">${icon('plus')}</button>
+  <div class="service-protocols"><label>${t("Protocolos")}</label><details class="protocol-select"><summary class="protocol-toggle">TCP</summary><div class="protocol-menu"><small class="protocol-heading">${t("Con puerto")}</small>${portProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${t(label)}</span></label>`).join('')}<small class="protocol-heading">${t("Sin puerto")}</small>${networkProtocols.map(([proto,label])=>`<label class="ct-option"><input type="checkbox" name="protocol" value="${proto}"><span>${t(label)}</span></label>`).join('')}</div></details></div>
+  <button type="button" class="bare service-picker" data-picker aria-controls="picker-service" aria-expanded="false" aria-label="${esc(t("Elegir {0} en Explorer",t("Puerto").toLocaleLowerCase(locale)))}" title="${esc(t("Elegir en Explorer"))}">${icon('plus')}</button>
  </div>`;
  return field;
 }
@@ -673,26 +697,26 @@ function editRule(i){
  form.dataset.ruleId=i===undefined?'':item.id;
  form.dataset.policyTab=tab;
  form.setAttribute('aria-labelledby','rule-editor-title');
- form.innerHTML=`<div class="row bar"><h3 id="rule-editor-title">${i===undefined?'Nueva regla':editable?'Editar regla':'Detalles de la regla'}</h3>
- ${mini('closeRule','close','Cerrar editor')}</div>
+ form.innerHTML=`<div class="row bar"><h3 id="rule-editor-title">${i===undefined?t("Nueva regla"):editable?t("Editar regla"):t("Detalles de la regla")}</h3>
+ ${mini('closeRule','close',t("Cerrar editor"))}</div>
  <fieldset class="rule-fields pad" ${editable?'':'disabled'}>
   <div class="rule-grid">
-   ${input('name','Nombre',item.name,'text','required maxlength="80"')}
-   <label>Cadena<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${description}</small></button>`).join('')}</div></div></label>
-   ${item.family?`<label>Familia IP<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
-   ${select('action','Acción',editorActions,item.action??editorActions[0])}
-   ${operandField('src','Origen',item.src,editable)}
-   ${operandField('dst','Destino',item.dst,editable)}
-   ${operandField('service','Puerto',item.service,editable)}
-   <div class="tcp-flags-field" hidden><label>Flags</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">None</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${description}</span></label>`).join('')}</div></details><small>Combinación exacta; sin selección no se filtran flags.</small></div>
-   ${['input','output'].map(name=>`<div class="interface-field" data-interface="${name}"><label>${name==='input'?'Interfaz de entrada':'Interfaz de salida'}</label><input type="hidden" name="${name}" value="${esc(item[name]||'')}"><details class="protocol-select"><summary class="protocol-toggle">Any</summary><div class="protocol-menu"></div></details></div>`).join('')}
-   <label class="ct-field">Estado de conexión<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any','Sin filtrar por estado'],['None','Sin estado de seguimiento'],['new','Conexión nueva'],['established,related','Conexión establecida o relacionada'],['established','Conexión ya establecida'],['related','Tráfico relacionado con otra conexión'],['invalid','Paquete no válido'],['untracked','Sin seguimiento de conexión']].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${description}</small></label>`).join('')}</div></div></label>
-   <div class="wide" data-nat-target><label><span></span><input type="text" name="target" value="${esc(item.target||'')}"></label><small hidden>Déjalo vacío para conservar el puerto original. Para cambiarlo, selecciona un servicio de un solo protocolo de transporte o usa flags TCP.</small></div>
-   <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>Negar ${['origen','destino','servicio'][j]}</label>`).join('')}
-   ${['enabled','log','counter'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${['Habilitada','Registrar en el journal','Aciertos'][j]}</label>`).join('')}</div>
-   <label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
+   ${input('name',t("Nombre"),item.name,'text','required maxlength="80"')}
+   <label>${t("Cadena")}<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${t(description)}</small></button>`).join('')}</div></div></label>
+   ${item.family?`<label>${t("Familia IP")}<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
+   ${select('action',t("Acción"),editorActions,item.action??editorActions[0])}
+   ${operandField('src',t("Origen"),item.src,editable)}
+   ${operandField('dst',t("Destino"),item.dst,editable)}
+   ${operandField('service',t("Puerto"),item.service,editable)}
+   <div class="tcp-flags-field" hidden><label>${t("Flags")}</label><details class="protocol-select tcp-flags-select"><summary class="protocol-toggle">None</summary><div class="protocol-menu">${tcpFlags.map(([flag,description])=>`<label class="ct-option"><input type="checkbox" name="tcpFlag" value="${flag}" ${item.tcp_flags?.includes(flag)?'checked':''}><span>${flag.toUpperCase()} · ${t(description)}</span></label>`).join('')}</div></details><small>${t("Combinación exacta; sin selección no se filtran flags.")}</small></div>
+   ${['input','output'].map(name=>`<div class="interface-field" data-interface="${name}"><label>${name==='input'?t("Interfaz de entrada"):t("Interfaz de salida")}</label><input type="hidden" name="${name}" value="${esc(item[name]||'')}"><details class="protocol-select"><summary class="protocol-toggle">Any</summary><div class="protocol-menu"></div></details></div>`).join('')}
+   <label class="ct-field">${t("Estado de conexión")}<div class="ct-control"><button type="button" class="ct-toggle" aria-expanded="false">Any</button><div class="ct-menu" hidden>${[['Any',t("Sin filtrar por estado")],['None',t("Sin estado de seguimiento")],['new',t("Conexión nueva")],['established,related',t("Conexión establecida o relacionada")],['established',t("Conexión ya establecida")],['related',t("Tráfico relacionado con otra conexión")],['invalid',t("Paquete no válido")],['untracked',t("Sin seguimiento de conexión")]].map(([ct,description])=>`<label class="ct-option"><input type="checkbox" name="${ct==='Any'?'ctAny':ct==='None'?'ctNone':'ct'}" ${ct!=='Any'&&ct!=='None'?`value="${ct}"`:''} ${ct==='Any'&&!item.ct?'checked':''} ${ct!=='Any'&&ct!=='None'&&item.ct?.split(',').includes(ct)?'checked':''}><span class="ct-option-name">${ct}</span><small class="ct-option-description">${t(description)}</small></label>`).join('')}</div></div></label>
+   <div class="wide" data-nat-target><label><span></span><input type="text" name="target" value="${esc(item.target||'')}"></label><small hidden>${t("Déjalo vacío para conservar el puerto original. Para cambiarlo, selecciona un servicio de un solo protocolo de transporte o usa flags TCP.")}</small></div>
+   <div class="wide flex rule-flags">${['saddr','daddr','dport'].map((f,j)=>`<label class="flex"><input type="checkbox" name="${f}" ${item.negate?.includes(f)?'checked':''}>${t("Negar")} ${['origen','destino','servicio'][j]}</label>`).join('')}
+   ${['enabled','log','counter'].map((key,j)=>`<label class="flex"><input type="checkbox" name="${key}" ${item[key]?'checked':''}>${['Habilitada',t("Registrar en el journal"),t("Aciertos")][j]}</label>`).join('')}</div>
+   <label class="wide">${t("Comentario")}<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label>
   </div>
-  ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span></div><div class="rule-fixes"><span>Rellenar rápidamente:</span><div class="problem-fixes">${['src','dst'].map(field=>`<span class="problem-fix-group"><span>${field==='src'?'Origen':'Destino'}</span><button type="button" class="problem-fix problem-fix-any" data-fix-field="${field}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${field}" data-fix-value="None">Usar None</button></span>`).join('')}</div></div><div class="actions">${button('closeRule','Cancelar')}<button class="primary">Guardar</button></div>`:''}
+  ${editable?`<div class="rule-problem red" role="alert" hidden><span class="problem-message"></span></div><div class="rule-fixes"><span>${t("Rellenar rápidamente:")}</span><div class="problem-fixes">${['src','dst'].map(field=>`<span class="problem-fix-group"><span>${field==='src'?t("Origen"):t("Destino")}</span><button type="button" class="problem-fix problem-fix-any" data-fix-field="${field}" data-fix-value="Any">${t("Usar Any")}</button><button type="button" class="problem-fix" data-fix-field="${field}" data-fix-value="None">${t("Usar None")}</button></span>`).join('')}</div></div><div class="actions">${button('closeRule',t("Cancelar"))}<button class="primary">${t("Guardar")}</button></div>`:''}
  </fieldset>`;
  ruleEditor=form;
  $('#rule-editor-slot').append(form);
@@ -706,7 +730,7 @@ function editRule(i){
    const selected=field.value.split(',').filter(Boolean),menu=group.querySelector('.protocol-menu');
    group.querySelector('summary').textContent=selected.join(', ')||'Any';
    const names=[...new Set([...interfaceNames,...selected])];
-   menu.innerHTML=[['','Any'],['None','None'],...names.map(value=>[value,value+(interfaceNames.includes(value)?'':' (no disponible)')])].map(([value,label])=>`<label class="ct-option"><input type="checkbox" value="${esc(value)}" ${value===''?!selected.length?'checked':'':selected.includes(value)?'checked':''} ${field.readOnly?'disabled':''}><span>${esc(label)}</span></label>`).join('');
+   menu.innerHTML=[['','Any'],['None','None'],...names.map(value=>[value,value+(interfaceNames.includes(value)?'':" "+t("(no disponible)"))])].map(([value,label])=>`<label class="ct-option"><input type="checkbox" value="${esc(value)}" ${value===''?!selected.length?'checked':'':selected.includes(value)?'checked':''} ${field.readOnly?'disabled':''}><span>${esc(label)}</span></label>`).join('');
    group.querySelector('summary').setAttribute('aria-disabled',String(field.readOnly));
   }
  }
@@ -716,12 +740,12 @@ function editRule(i){
   try{
    const result=await api('interfaces');
    if(ruleEditor!==form)return;
-   if(!Array.isArray(result.interfaces))throw Error('Respuesta inválida');
+   if(!Array.isArray(result.interfaces))throw Error(t("Respuesta inválida"));
    interfaceNames=result.interfaces;
    renderInterfaces();
    interfaceStatus.textContent='';
   }catch(error){
-   if(ruleEditor===form)interfaceStatus.textContent='No se pudo actualizar la lista de interfaces. Vuelve a abrir el selector para reintentar.';
+   if(ruleEditor===form)interfaceStatus.textContent=t("No se pudo actualizar la lista de interfaces. Vuelve a abrir el selector para reintentar.");
   }finally{interfacesLoading=false}
  }
  for(const name of ['input','output']){
@@ -769,7 +793,7 @@ function editRule(i){
  flagOptions.forEach(input=>input.onchange=updateFlagSummary);
  form.addEventListener('click',e=>{if(!flagsField.contains(e.target))flagsSelect.open=false;});
  const chainToggle=form.querySelector('.chain-toggle'),chainMenu=form.querySelector('.chain-menu');
- function updateChain(){chainToggle.innerHTML=`<span>${chain.value}</span><small class="ct-option-description">${chainInfo[chain.value]}</small>`;chainMenu.querySelectorAll('.chain-option').forEach(option=>option.classList.toggle('selected',option.dataset.chain===chain.value));}
+ function updateChain(){chainToggle.innerHTML=`<span>${chain.value}</span><small class="ct-option-description">${t(chainInfo[chain.value])}</small>`;chainMenu.querySelectorAll('.chain-option').forEach(option=>option.classList.toggle('selected',option.dataset.chain===chain.value));}
  chainToggle.onclick=()=>{chainMenu.hidden=!chainMenu.hidden;chainToggle.setAttribute('aria-expanded',String(!chainMenu.hidden));};
  chainMenu.onclick=e=>{const option=e.target.closest('[data-chain]');if(!option)return;chain.value=option.dataset.chain;chain.dispatchEvent(new Event('change',{bubbles:true}));updateChain();chainMenu.hidden=true;chainToggle.setAttribute('aria-expanded','false');};
  updateChain();
@@ -786,9 +810,9 @@ function editRule(i){
   if(kind!==previousTargetKind)target.value='';
   previousTargetKind=kind;
   targetGroup.hidden=!kind;
-  targetGroup.querySelector('span').textContent=kind==='port'?'Puerto local (opcional)':'Dirección de traducción';
+  targetGroup.querySelector('span').textContent=kind==='port'?t("Puerto local (opcional)"):t("Dirección de traducción");
   targetGroup.querySelector('small').hidden=kind!=='port';
-  target.placeholder=kind==='port'?'Ejemplo: 8080':'';
+  target.placeholder=kind==='port'?t("Ejemplo: 8080"):'';
   for(const [field,unavailable] of [[form.elements.input,['output','postrouting'].includes(chain.value)],[form.elements.output,['input','prerouting'].includes(chain.value)]]){field.readOnly=unavailable;if(unavailable){field.value='';form.querySelector(`[data-interface="${field.name}"] details`).open=false;}}
   renderInterfaces();
  }
@@ -812,7 +836,7 @@ function editRule(i){
    if(!chips)return;
    field.dataset.multiple=selections.length?JSON.stringify(selections):'';
    field.dataset.reference='';field.value='';
-   chips.innerHTML=selections.map((value,index)=>`<button type="button" data-remove-selection="${index}" aria-label="Quitar ${esc(operandText(value))}">${esc(operandText(value))} ×</button>`).join('');
+   chips.innerHTML=selections.map((value,index)=>`<button type="button" data-remove-selection="${index}" aria-label="${esc(t("Quitar {0}",operandText(value)))}">${esc(operandText(value))} ×</button>`).join('');
   }
   if(Array.isArray(item[field.name]))showSelections();
   if(chips)chips.onclick=e=>{
@@ -823,7 +847,7 @@ function editRule(i){
   function filterObjects(){
    const query=search.value.trim().toLowerCase();
    for(const option of results.children)option.hidden=!option.textContent.toLowerCase().includes(query);
-   message.textContent=results.children.length?'Sin coincidencias.':'Sin objetos compatibles.';
+   message.textContent=results.children.length?t("Sin coincidencias."):t("Sin objetos compatibles.");
    message.hidden=!!results.querySelector('button:not([hidden])');
   }
   search.oninput=filterObjects;
@@ -852,7 +876,7 @@ function editRule(i){
     const kind=draft.objects.find(object=>object.id===field.dataset.reference)?.kind;
     group.querySelectorAll('.protocol-menu input').forEach(input=>input.checked=kind==='tcp-udp'?['tcp','udp'].includes(input.value):input.value===kind);
     if(kind!=='service-group')group.querySelector('.protocol-menu input')?.dispatchEvent(new Event('change'));
-    else{group.querySelector('.protocol-toggle').textContent='Según grupo';field.disabled=false;toggle.disabled=false;}
+    else{group.querySelector('.protocol-toggle').textContent=t("Según grupo");field.disabled=false;toggle.disabled=false;}
    }
    updateFlags();
    closePicker(form);
@@ -864,13 +888,13 @@ function editRule(i){
    protocols.forEach(input=>input.checked=current==='tcp-udp'?['tcp','udp'].includes(input.value):input.value===(current||'tcp'));
    const updateProtocols=()=>{
     const selected=protocols.filter(input=>input.checked).map(input=>input.value);
-    protocolToggle.textContent=draft.objects.find(o=>o.id===field.dataset.reference)?.kind==='service-group'?'Según grupo':selected.map(value=>protocolLabels[value]).join(', ')||'Protocolo';
+    protocolToggle.textContent=draft.objects.find(o=>o.id===field.dataset.reference)?.kind==='service-group'?t("Según grupo"):selected.map(value=>protocolLabels[value]).join(', ')||t("Protocolo");
     protocolMenu.querySelectorAll('.ct-option').forEach(label=>label.classList.toggle('selected',label.querySelector('input').checked));
     const withoutPort=selected.some(value=>networkProtocols.some(([key])=>key===value));
     if(withoutPort){field.value='';field.dataset.reference='';}
     field.disabled=withoutPort;
     toggle.disabled=withoutPort;
-    field.placeholder=withoutPort?'No usa puertos':'Any o None';
+    field.placeholder=withoutPort?t("No usa puertos"):t("Any o None");
     updateFlags();
    };
    protocols.forEach(input=>input.onchange=()=>{
@@ -920,7 +944,7 @@ function editRule(i){
    }else{
     service=readOperand(serviceField);
     if(service&&typeof service==='object'&&['multi','tcp','udp','tcp-udp','sctp','dccp'].includes(service.kind)){
-     if(!serviceProtocols.length)throw Error('Selecciona un protocolo para el puerto.');
+     if(!serviceProtocols.length)throw Error(t("Selecciona un protocolo para el puerto."));
      service={kind:serviceProtocols.length===2?'tcp-udp':serviceProtocols[0],value:service.value};
     }
    }
@@ -934,13 +958,13 @@ function editRule(i){
    if(i===undefined){copy.rules.push(record);}
    else{
     const index=copy.rules.findIndex(r=>r.id===item.id);
-    if(index===-1)throw Error('La regla se ha eliminado del borrador.');
+    if(index===-1)throw Error(t("La regla se ha eliminado del borrador."));
     copy.rules[index]=record;
    }
    fields.disabled=true;
    await api('preview',{policy:copy});
    if(ruleEditor!==form)return;
-   if(snapshot!==JSON.stringify(draft))throw Error('El borrador ha cambiado. Vuelve a guardar la regla.');
+   if(snapshot!==JSON.stringify(draft))throw Error(t("El borrador ha cambiado. Vuelve a guardar la regla."));
    ruleEditor=null;
    draft=copy;
    selected=item.id;
@@ -948,11 +972,11 @@ function editRule(i){
    changed();
    const index=draft.rules.findIndex(r=>r.id===item.id);
    $(`[data-op="rule:${index}"]`)?.focus();
-   notice(i===undefined?'Regla añadida al borrador. Pulsa «Guardar política» para conservarla.':'Regla actualizada en el borrador. Pulsa «Guardar política» para conservarla.');
+   notice(i===undefined?t("Regla añadida al borrador. Pulsa «Guardar política» para conservarla."):t("Regla actualizada en el borrador. Pulsa «Guardar política» para conservarla."));
   }catch(e){
    const message=e.message||String(e),direction=message.match(/^(Origen|Destino):/),fieldName=direction?.[1]==='Origen'?'src':direction?.[1]==='Destino'?'dst':'';
    problemMessage.textContent=message;
-   problemFixes.innerHTML=fieldName?`<button type="button" class="problem-fix problem-fix-any" data-fix-field="${fieldName}" data-fix-value="Any">Usar Any</button><button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="None">Usar None</button>`:'';
+   problemFixes.innerHTML=fieldName?`<button type="button" class="problem-fix problem-fix-any" data-fix-field="${fieldName}" data-fix-value="Any">${t("Usar Any")}</button><button type="button" class="problem-fix" data-fix-field="${fieldName}" data-fix-value="None">${t("Usar None")}</button>`:'';
    problem.hidden=false;
   }
   finally{fields.disabled=false}
@@ -973,7 +997,7 @@ const logSortValue=(e,column,names)=>[e.ts,e.action,e.SRC,e.DST,[e.PROTO,e.DPT].
 function sortLogEvents(events,names){
  if(logView.sortColumn===null)return events;
  const column=logView.sortColumn,direction=logView.sortDirection==='asc'?1:-1;
- const collator=new Intl.Collator('es',{numeric:true,sensitivity:'base'});
+ const collator=new Intl.Collator(locale,{numeric:true,sensitivity:'base'});
  return events.map((event,index)=>({event,index})).sort((a,b)=>{
   const left=logSortValue(a.event,column,names),right=logSortValue(b.event,column,names);
   const order=column===0?left-right:collator.compare(String(left),String(right));
@@ -991,9 +1015,9 @@ function logQuery(){
   case 'month':start.setDate(1);start.setHours(0,0,0,0);since=+start/1000;break;
   case '24h':case '7d':case '30d':since=+now/1000-({'24h':1,'7d':7,'30d':30}[logView.period])*86400;break;
   case 'custom':
-   if(!logView.since||!logView.until)throw Error('Indica el inicio y el final del intervalo.');
+   if(!logView.since||!logView.until)throw Error(t("Indica el inicio y el final del intervalo."));
    since=+new Date(logView.since)/1000;until=+new Date(logView.until)/1000+59;
-   if(!Number.isFinite(since)||!Number.isFinite(until)||since<0||since>until)throw Error('El intervalo de tiempo no es válido.');
+   if(!Number.isFinite(since)||!Number.isFinite(until)||since<0||since>until)throw Error(t("El intervalo de tiempo no es válido."));
  }
  return {since:since===null?null:Math.floor(since),until:until===null?null:Math.floor(until),limit:logView.limit};
 }
@@ -1047,7 +1071,7 @@ function logEntity(event,field){
 }
 function logTerms(query){
  const result=[];const re=/\s*(?:(src|dst|service|action|rule|in|out|spt|dpt):)?("[^"]*"|[^\s"]+)/gy;let pos=0;
- while(pos<query.trimEnd().length){re.lastIndex=pos;const match=re.exec(query);if(!match)throw Error('Consulta inválida. Usa, por ejemplo, src:"Servidor web" action:drop.');result.push({field:match[1]||'',value:match[2].replace(/^"|"$/g,'')});pos=re.lastIndex}
+ while(pos<query.trimEnd().length){re.lastIndex=pos;const match=re.exec(query);if(!match)throw Error(t("Consulta inválida. Usa, por ejemplo, src:\"Servidor web\" action:drop."));result.push({field:match[1]||'',value:match[2].replace(/^"|"$/g,'')});pos=re.lastIndex}
  return result;
 }
 function logMatches(e,term,names){
@@ -1061,23 +1085,24 @@ function logMatches(e,term,names){
  if(term.field)return String(field||'').toLowerCase().includes(value);
  return [e.msg,names.get(e.rule),...draft.objects.filter(o=>logObjectMatch(o,e,isAddress(o)?'any':'service')).map(o=>o.name)].join(' ').toLowerCase().includes(value);
 }
+const logColumns=["Hora","Acción","Origen","Destino","Servicio","Puerto origen","Regla","Entrada","Salida"];
 function logResults(){
  const names=logNames();let terms;
  try{terms=logTerms(logView.query);$('#log-query-error').textContent=''}catch(error){$('#log-query-error').textContent=error.message;terms=null}
  const grouped=terms?terms.reduce((groups,t)=>{const key=t.field||Symbol();if(!groups.has(key))groups.set(key,[]);groups.get(key).push(t);return groups},new Map()):null;
  const events=sortLogEvents(grouped?logView.rows.filter(e=>(!logRule||e.rule===logRule)&&[...grouped.values()].every(group=>group.some(t=>logMatches(e,t,names)))):[],names);
- $('#log-count').textContent=`${events.length} de ${logView.rows.length} eventos recibidos`;
- $('#log-chips').innerHTML=logRule?button('logRuleClear','Regla: '+(names.get(logRule)||logRule)+' ×','policy'):'';
- const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="Ver evento de ${esc(date(e.ts))}"><td data-col="0">${esc(date(e.ts))}</td><td data-col="1"><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td data-col="2">${logEntity(e,'src')}</td><td data-col="3">${logEntity(e,'dst')}</td><td data-col="4">${logEntity(e,'service')}</td><td data-col="5">${esc(e.SPT||'—')}</td><td data-col="6">${esc(names.get(e.rule)||e.rule)}</td><td data-col="7">${esc(e.IN||'—')}</td><td data-col="8">${esc(e.OUT||'—')}</td></tr>`).join('');
+ $('#log-count').textContent=t("{0} de {1} eventos recibidos",events.length,logView.rows.length);
+ $('#log-chips').innerHTML=logRule?button('logRuleClear',t("Regla: {0} ×",names.get(logRule)||logRule),'policy'):'';
+ const rows=events.map(e=>`<tr data-log="${esc(e.ts+'|'+e.msg)}" class="${logView.selected===e.ts+'|'+e.msg?'selected':''}" tabindex="0" aria-label="${esc(t("Ver evento de {0}",date(e.ts)))}"><td data-col="0">${esc(date(e.ts))}</td><td data-col="1"><span class="pill ${e.action==='accept'?'green':['drop','reject'].includes(e.action)?'red':''}">${esc(e.action||'—')}</span></td><td data-col="2">${logEntity(e,'src')}</td><td data-col="3">${logEntity(e,'dst')}</td><td data-col="4">${logEntity(e,'service')}</td><td data-col="5">${esc(e.SPT||'—')}</td><td data-col="6">${esc(names.get(e.rule)||e.rule)}</td><td data-col="7">${esc(e.IN||'—')}</td><td data-col="8">${esc(e.OUT||'—')}</td></tr>`).join('');
  const scroll=$('#log-table .scroll'),top=scroll?.scrollTop||0,left=scroll?.scrollLeft||0;
- $('#log-table').innerHTML=table(['Hora','Acción','Origen','Destino','Servicio','Puerto origen','Regla','Entrada','Salida'],rows,'events')+(rows?'':empty('Sin coincidencias',logView.rows.length?'Ajusta los filtros o amplía el intervalo de tiempo.':'No hay eventos de reglas con «Registrar en el journal» en este intervalo.','logs'));
+ $('#log-table').innerHTML=table(logColumns.map(label=>t(label)),rows,'events')+(rows?'':empty(t("Sin coincidencias"),logView.rows.length?t("Ajusta los filtros o amplía el intervalo de tiempo."):t("No hay eventos de reglas con «Registrar en el journal» en este intervalo."),'logs'));
  $('#log-table .scroll').scrollTo(left,top);
  const event=events.find(e=>e.ts+'|'+e.msg===logView.selected);
- $('#log-detail').innerHTML=event?`<div class="row"><h3>Detalles del evento</h3>${mini('logDetailClear','close','Cerrar detalles')}</div><div class="actions">${button('logFrom:src','Filtrar por origen','plus')}${button('logFrom:dst','Filtrar por destino','plus')}${button('logFrom:rule','Filtrar por regla','plus')}</div><pre>${esc(event.msg)}</pre>`:'Selecciona un evento para ver el mensaje completo y filtrar por sus campos.';
+ $('#log-detail').innerHTML=event?`<div class="row"><h3>${t("Detalles del evento")}</h3>${mini('logDetailClear','close',t("Cerrar detalles"))}</div><div class="actions">${button('logFrom:src',t("Filtrar por origen"),'plus')}${button('logFrom:dst',t("Filtrar por destino"),'plus')}${button('logFrom:rule',t("Filtrar por regla"),'plus')}</div><pre>${esc(event.msg)}</pre>`:t("Selecciona un evento para ver el mensaje completo y filtrar por sus campos.");
 }
 function logExportData(){
  const table=$('#log-table table');
- const columns=[...table.querySelectorAll('thead th')].map(th=>th.querySelector('.log-sort span')?.textContent.trim()||'');
+ const columns=[...table.querySelectorAll('thead th')].map(th=>logColumns[Number(th.dataset.column)]);
  const value=cell=>{
   const entity=cell.querySelector('.log-entity > span:last-child');
   if(!entity)return cell.textContent.trim();
@@ -1101,11 +1126,11 @@ function exportLogs(format){
 function logsPanel(){
  if(page!=='logs')return;
  const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('#log-object-search')?.value||'',pickerOpen=!!$('#log-object-picker')&&!$('#log-object-picker').hidden;
- $('#view').innerHTML=`<div class="log-work"><section class="panel log-panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label></div></div>
- <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="Elegir objeto para la consulta" aria-label="Elegir objeto para la consulta" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="Buscar por nombre, valor o Tags…" aria-label="Buscar objetos"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="Insertar ${esc(o.name)} en la consulta">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty('Sin objetos de red','Crea equipos o redes desde Objetos.','objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
- ${logView.period==='custom'?`<div class="bar actions">${input('logSince','Desde',logView.since,'datetime-local')}${input('logUntil','Hasta',logView.until,'datetime-local')}<small>Hora local del navegador</small></div>`:''}
- <div class="bar log-help"><span>Atajos:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar consulta','close')}<details id="log-export" class="log-export"><summary>Exportar <span aria-hidden="true">▾</span></summary><div class="log-export-menu"><button type="button" data-op="logExport:csv">CSV</button><button type="button" data-op="logExport:json">JSON</button></div></details></div></form>
- <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?'Consultando journal…':logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?'Actualizado '+new Date(logView.updated).toLocaleTimeString('es-ES'):'Sin consultar'}</span><small>Reglas con registro activado · límite antes de filtrar · retención de journald</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>
+ $('#view').innerHTML=`<div class="log-work"><section class="panel log-panel"><form id="log-form"><div class="bar row"><h2>${t("Tráfico del firewall")}</h2><div class="actions">${button('logRefresh',t("Actualizar"),'refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?t("Pausar"):t("Autoactualizar")}</button><label class="log-inline">${t("Cada")} <select id="log-interval" aria-label="${esc(t("Intervalo de actualización"))}">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label></div></div>
+ <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="${esc(t("Intervalo de tiempo"))}">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${t(v)}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='${esc(t("Buscar: src:192.168.1.0/24 action:drop o nombre de objeto"))}' aria-label="${esc(t("Consulta de logs"))}"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="${esc(t("Elegir objeto para la consulta"))}" aria-label="${esc(t("Elegir objeto para la consulta"))}" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="${esc(t("Buscar por nombre, valor o Tags…"))}" aria-label="${esc(t("Buscar objetos"))}"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="${esc(t("Insertar {0} en la consulta",o.name))}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty(t("Sin objetos de red"),t("Crea equipos o redes desde Objetos."),'objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}${t("Buscar")}</button><select id="log-limit" aria-label="${esc(t("Límite de eventos"))}">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>${t("Últimos {0}",n)}</option>`).join('')}</select></div>
+ ${logView.period==='custom'?`<div class="bar actions">${input('logSince',t("Desde"),logView.since,'datetime-local')}${input('logUntil',t("Hasta"),logView.until,'datetime-local')}<small>${t("Hora local del navegador")}</small></div>`:''}
+ <div class="bar log-help"><span>${t("Atajos:")}</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:t("Origen"),dst:t("Destino"),service:t("Servicio"),action:t("Acción"),rule:t("Regla"),in:t("Entrada"),out:t("Salida"),spt:t("Puerto origen"),dpt:t("Puerto destino")}[f])).join('')}<small>${t("Usa comillas para nombres con espacios.")}</small>${button('logClear',t("Limpiar consulta"),'close')}<details id="log-export" class="log-export"><summary>${t("Exportar")} <span aria-hidden="true">▾</span></summary><div class="log-export-menu"><button type="button" data-op="logExport:csv">CSV</button><button type="button" data-op="logExport:json">JSON</button></div></details></div></form>
+ <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?t("Consultando journal…"):logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?t("Actualizado {0}",new Date(logView.updated).toLocaleTimeString(locale)):t("Sin consultar")}</span><small>${t("Reglas con registro activado · límite antes de filtrar · retención de journald")}</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>
  </div>`;
  $('#log-form').onsubmit=e=>{e.preventDefault();readLogControls();fetchLogs()};
  $('#log-period').onchange=e=>{readLogControls();logView.period=e.target.value;logsPanel();if(logView.period!=='custom')fetchLogs()};
@@ -1146,28 +1171,28 @@ const dashboardActions={
  filter:{accept:'Accept',drop:'Drop',reject:'Reject'},
  nat:{dnat:'DNAT',snat:'SNAT',masquerade:'Masquerade',redirect:'Redirect'}
 };
-const packetFormat=new Intl.NumberFormat('es-ES');
+const formatPackets=value=>new Intl.NumberFormat(locale).format(value);
 function dashboardChart(kind,counts){
- const title=kind==='filter'?'Filter por hook':'NAT por hook';
+ const title=kind==='filter'?t("Filter por hook"):t("NAT por hook");
  const actions=Object.entries(dashboardActions[kind]);
  const hooks=Object.keys(chainInfo).filter(hook=>kind==='filter'||natActions[hook]);
  const max=Math.max(1,...Object.values(counts).flatMap(Object.values).map(Number));
  return `<section class="panel dashboard-chart" aria-labelledby="dashboard-${kind}">
  <div class="bar"><h2 id="dashboard-${kind}">${title}</h2></div>
  <div class="dashboard-scroll"><table aria-labelledby="dashboard-${kind}"><thead><tr><th scope="col">Hook</th>${actions.map(([key,label])=>`<th scope="col"><span class="dashboard-action ${key}">${label}</span></th>`).join('')}</tr></thead>
- <tbody>${hooks.map(hook=>`<tr><th scope="row" title="${chainInfo[hook]}">${hook.toUpperCase()}</th>${actions.map(([key])=>{
+ <tbody>${hooks.map(hook=>`<tr><th scope="row" title="${esc(t(chainInfo[hook]))}">${hook.toUpperCase()}</th>${actions.map(([key])=>{
   const count=counts[hook]?.[key];
-  if(count===undefined)return '<td><span class="muted" aria-label="Sin contador">—</span></td>';
-  const total=packetFormat.format(BigInt(count));
+  if(count===undefined)return `<td><span class="muted" aria-label="${esc(t("Sin contador"))}">—</span></td>`;
+  const total=formatPackets(BigInt(count));
   return `<td><span class="dashboard-count" title="${total}">${total}</span><progress aria-hidden="true" class="${key}" value="${Number(count)}" max="${max}"></progress></td>`;
  }).join('')}</tr>`).join('')}</tbody></table></div></section>`;
 }
 function dashboardContent({status,counts,now}){
- const openPolicy=button('page:policy','Abrir Políticas','policy');
+ const openPolicy=button('page:policy',t("Abrir Políticas"),'policy');
  if(status==='editor'||status==='unapplied'){
   return `<section class="panel dashboard-empty">${status==='editor'
-   ?empty('Editor local','Los contadores están disponibles con el motor de RunFW conectado.','dashboard')
-   :empty('Sin política aplicada','Aplica una política para ver los aciertos por hook.','dashboard')}${openPolicy}</section>`;
+   ?empty(t("Editor local"),t("Los contadores están disponibles con el motor de RunFW conectado."),'dashboard')
+   :empty(t("Sin política aplicada"),t("Aplica una política para ver los aciertos por hook."),'dashboard')}${openPolicy}</section>`;
  }
  const {filter,nat}=counts;
  const totals={accept:null,drop:null,reject:null,nat:null};
@@ -1179,20 +1204,20 @@ function dashboardContent({status,counts,now}){
  }
  const hasCounters=Object.keys(filter).length||Object.keys(nat).length;
  return `<div class="dashboard-totals">${Object.entries({...dashboardActions.filter,nat:'NAT'}).map(([key,label])=>
-  `<section class="panel dashboard-total"><h2 class="dashboard-action ${key}">${label}</h2><strong>${totals[key]===null?'—':packetFormat.format(totals[key])}</strong><small>paquetes</small></section>`
+  `<section class="panel dashboard-total"><h2 class="dashboard-action ${key}">${label}</h2><strong>${totals[key]===null?'—':formatPackets(totals[key])}</strong><small>${t("paquetes")}</small></section>`
  ).join('')}</div>
- ${hasCounters?'':'<p class="banner">La política activa no tiene reglas con contador de aciertos.</p>'}
+ ${hasCounters?'':`<p class="banner">${t("La política activa no tiene reglas con contador de aciertos.")}</p>`}
  <div class="dashboard-charts">${dashboardChart('filter',filter)}${dashboardChart('nat',nat)}</div>
- <div class="row"><small>— indica que no hay contador. En NAT se cuenta el paquete que establece la traducción.</small><small>Última lectura ${esc(date(now))}</small></div>`;
+ <div class="row"><small>${t("— indica que no hay contador. En NAT se cuenta el paquete que establece la traducción.")}</small><small>${t("Última lectura {0}",esc(date(now)))}</small></div>`;
 }
 function renderDashboard(){
  const view=$('#view');
  if(dashboardError){
-  view.innerHTML=`<section class="panel pad" role="status"><h2>No se pudieron consultar los contadores</h2><p class="muted">${esc(dashboardError)}</p></section>`;
+  view.innerHTML=`<section class="panel pad" role="status"><h2>${t("No se pudieron consultar los contadores")}</h2><p class="muted">${esc(dashboardError)}</p></section>`;
  }else if(dashboardData){
   view.innerHTML=dashboardContent(dashboardData);
  }else{
-  view.innerHTML='<div class="panel pad muted" role="status">Consultando contadores…</div>';
+  view.innerHTML=`<div class="panel pad muted" role="status">${t("Consultando contadores…")}</div>`;
  }
 }
 async function loadDashboard(){
@@ -1210,34 +1235,59 @@ async function loadDashboard(){
 async function loadPage(id){
  if(id==='logs'){logsPanel();await fetchLogs();return}
  if(id==='dashboard'){await loadDashboard();return}
- const data=await api(id);if(page!==id)return;
+ if(id==='settings'){
+  const view=$('#view');
+  view.innerHTML=`<section class="panel pad stack"><h2>${t("Preferencias")}</h2><form id="languageForm" class="stack">${languageSelect()}<div><button class="primary">${t("Guardar")}</button></div></form></section><div id="adminSettings" class="stack"></div>`;
+  const form=$('#languageForm');
+  form.onsubmit=async e=>{
+   e.preventDefault();
+   const language=form.elements.namedItem('language');
+   const next=language.value,account=user,button=form.querySelector('button');
+   if(next===locale)return;
+   language.disabled=button.disabled=true;
+   try{
+    await api('language',{language:next});
+    if(user!==account)return;
+    user.language=next;
+    setLocale(next);
+    render();
+    $('#languageForm select')?.focus();
+    notice(t("Idioma guardado"));
+   }catch(error){notice(error.message)}
+   finally{language.disabled=button.disabled=false}
+  };
+  if(user.role!=='admin')return;
+ }
+ const view=$('#view');
+ const data=await api(id);if(page!==id||!view.isConnected)return;
  if(id==='history'){
   const rows=data.map(([ts,actor,event])=>`<tr><td>${date(ts)}</td><td>${esc(actor)}</td><td>${esc(event)}</td></tr>`).join('');
-  $('#view').innerHTML=`<section class="panel"><div class="bar row"><h3>Últimos cambios de política</h3>${search('events','Filtrar eventos…')}</div>
-  ${table(['Hora','Usuario','Operación'],rows,'events')}${rows?'':empty('Sin eventos','Aquí se muestran los cambios de las políticas.','history')}</section>`;return
+  $('#view').innerHTML=`<section class="panel"><div class="bar row"><h3>${t("Últimos cambios de política")}</h3>${search('events',t("Filtrar eventos…"))}</div>
+  ${table([t("Hora"),t("Usuario"),t("Operación")],rows,'events')}${rows?'':empty(t("Sin eventos"),t("Aquí se muestran los cambios de las políticas."),'history')}</section>`;return
  }
  const l=data.listen;
- $('#view').innerHTML=`<div class="split">
- <section class="panel pad stack"><h2>Acceso HTTPS</h2>${data.trial?`<div class="banner">Confirma antes de ${date(data.trial)} ${button('confirm_listen','Confirmar','','primary')}</div>`:''}
- <form id="listenForm" class="stack">${input('ip','Dirección IPv4 o IPv6 (* para todas las interfaces)',l.ip)}${input('port','Puerto',l.port,'number','min="1024" max="65535" required')}
- <small>Se restaurará la dirección anterior si no confirmas en Ajustes desde la nueva URL antes de 30 segundos.</small><button>Cambiar escucha</button></form></section>
- <section class="panel pad stack"><h2>Certificado TLS</h2><p class="muted">Huella SHA-256</p><code>${esc(data.fingerprint)}</code>
- <p>Selecciona la cadena PEM, empezando por el certificado de servidor, y su clave privada sin cifrar.</p>
- <form id="certForm" class="stack">${input('cert','Certificado PEM','','file')}${input('key','Clave privada PEM','','file')}<button>Importar y recargar</button></form></section></div>
- <section class="panel"><div class="row bar"><h2>Usuarios y roles</h2>${button('newUser','Nuevo usuario','plus')}</div>${table(['Usuario','Rol',''],data.users.map(([name,role])=>`<tr><td>${esc(name)}</td><td>${esc(role)}</td><td>${mini('remove:'+esc(name),'trash','Eliminar',name.toLowerCase()===user.name.toLowerCase())}</td></tr>`).join(''))}</section>`;
+ $('#adminSettings').innerHTML=`<div class="split">
+ <section class="panel pad stack"><h2>${t("Acceso HTTPS")}</h2>${data.trial?`<div class="banner">${t("Confirma antes de {0}",date(data.trial))} ${button('confirm_listen',t("Confirmar"),'','primary')}</div>`:''}
+ <form id="listenForm" class="stack">${input('ip',t("Dirección IPv4 o IPv6 (* para todas las interfaces)"),l.ip)}${input('port',t("Puerto"),l.port,'number','min="1024" max="65535" required')}
+ <small>${t("Se restaurará la dirección anterior si no confirmas en Ajustes desde la nueva URL antes de 30 segundos.")}</small><button>${t("Cambiar escucha")}</button></form></section>
+ <section class="panel pad stack"><h2>${t("Certificado TLS")}</h2><p class="muted">${t("Huella SHA-256")}</p><code>${esc(data.fingerprint)}</code>
+ <p>${t("Selecciona la cadena PEM, empezando por el certificado de servidor, y su clave privada sin cifrar.")}</p>
+ <form id="certForm" class="stack">${input('cert',t("Certificado PEM"),'','file')}${input('key',t("Clave privada PEM"),'','file')}<button>${t("Importar y recargar")}</button></form></section></div>
+ <section class="panel"><div class="row bar"><h2>${t("Usuarios y roles")}</h2>${button('newUser',t("Nuevo usuario"),'plus')}</div>${table([t("Usuario"),t("Rol"),''],data.users.map(([name,role])=>`<tr><td>${esc(name)}</td><td>${esc(role)}</td><td>${mini('remove:'+esc(name),'trash',t("Eliminar"),name.toLowerCase()===user.name.toLowerCase())}</td></tr>`).join(''))}</section>`;
  $('#listenForm').onsubmit=e=>{
   e.preventDefault();const o=Object.fromEntries(new FormData(e.target));o.port=Number(o.port);
-  modal('Cambiar acceso HTTPS',`<p>Abre la nueva dirección y confirma el cambio en Ajustes. Si la dirección está ocupada se conservará la anterior. Al elegir * se escuchará en todas las redes.</p>`,'Cambiar',async()=>{
+  modal(t("Cambiar acceso HTTPS"),`<p>${t("Abre la nueva dirección y confirma el cambio en Ajustes. Si la dirección está ocupada se conservará la anterior. Al elegir * se escuchará en todas las redes.")}</p>`,t("Cambiar"),async()=>{
    const {until}=await api('listen',{listen:o});
    const host=['*','0.0.0.0','::'].includes(o.ip)?location.hostname:o.ip.includes(':')?`[${o.ip}]`:o.ip;
-   $('#view').innerHTML=`<div class="banner">Abre <strong>https://${esc(host)}:${o.port}</strong> y confirma en Ajustes antes de ${date(until)}.</div>`
+   const address=`<strong>https://${esc(host)}:${o.port}</strong>`;
+   $('#adminSettings').innerHTML=`<div class="banner">${t("Abre {0} y confirma en Ajustes antes de {1}.",address,date(until))}</div>`
   })
  };
  $('#certForm').onsubmit=async e=>{
   e.preventDefault();const f=new FormData(e.target);
   try{
-   if(f.get('cert').size+f.get('key').size>65534)throw Error('Archivos demasiado grandes');
-   await api('certificate',{cert:await f.get('cert').text(),key:await f.get('key').text()});render();notice('Certificado actualizado para conexiones nuevas')
+   if(f.get('cert').size+f.get('key').size>65534)throw Error(t("Archivos demasiado grandes"));
+   await api('certificate',{cert:await f.get('cert').text(),key:await f.get('key').text()});render();notice(t("Certificado actualizado para conexiones nuevas"))
   }catch(e){notice(e.message)}
  };
 }
@@ -1250,7 +1300,7 @@ async function action(op,arg){
   if(toggle){
    const collapsed=collapsedChains[tab].has(arg);
    toggle.setAttribute('aria-expanded',String(!collapsed));
-   toggle.setAttribute('aria-label',`${collapsed?'Desplegar':'Contraer'} ${arg.toUpperCase()}`);
+   toggle.setAttribute('aria-label',`${collapsed?t("Desplegar"):t("Contraer")} ${arg.toUpperCase()}`);
    toggle.title=toggle.getAttribute('aria-label');
    toggle.querySelector('svg path').setAttribute('d',paths[collapsed?'down':'up']);
    filterTableRows('rules',$('[data-filter=rules]')?.value||'');
@@ -1271,9 +1321,9 @@ async function action(op,arg){
  }
  if(op==='defaultPolicy'){
   if(!edit()||!state.default_policy)return;
-  if(!confirm('¿Restablecer la plantilla por defecto en la vista de Políticas? Se perderán los cambios locales sin guardar. La política guardada y la aplicada seguirán igual.'))return;
+  if(!confirm(t("¿Restablecer la plantilla por defecto en la vista de Políticas? Se perderán los cambios locales sin guardar. La política guardada y la aplicada seguirán igual.")))return;
   draft=structuredClone(state.default_policy);selected='';ruleEditor=null;changed();
-  notice('Plantilla por defecto cargada en la vista. Pulsa «Guardar política» para conservarla.');return
+  notice(t("Plantilla por defecto cargada en la vista. Pulsa «Guardar política» para conservarla."));return
  }
  if(op==='close'){dlg.close();return}
  if(op==='closeRule'){closeRule();return}
@@ -1303,8 +1353,8 @@ async function action(op,arg){
   else {const value=arg==='src'?event.SRC:event.DST;if(value){logView.query+=(logView.query?' ':'')+arg+':'+value;$('#log-query').value=logView.query}}
   logResults();return;
  }
- if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
- if(op==='refresh'){if(['logs','history','dashboard','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
+ if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm(t("Se perderá el borrador local. ¿Cerrar sesión?")))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
+ if(op==='refresh'){if(['logs','history','dashboard','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm(t("¿Descartar el borrador local y recargar?")))await reload();return}
  if(op==='page'){logRule='';page=arg;render();if(page==='dashboard')await loadDashboard();return}
  if(op==='sidebar'){sidebarCollapsed=!sidebarCollapsed;localStorage.runfwSidebarCollapsed=String(sidebarCollapsed);render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
@@ -1317,7 +1367,7 @@ async function action(op,arg){
  if(op==='nativeRule'){
   const source=tab==='external'?externalInventory:state.external;
   const rule=source?.nftables[i]?.rule;
-  if(rule)modal('Regla de nftables',`<p>${esc(rule.family+' '+rule.table+' / '+rule.chain)}</p><pre>${esc(JSON.stringify(rule.expr,null,2))}</pre>`);
+  if(rule)modal(t("Regla de nftables"),`<p>${esc(rule.family+' '+rule.table+' / '+rule.chain)}</p><pre>${esc(JSON.stringify(rule.expr,null,2))}</pre>`);
   return;
  }
  if(op==='removeNative'){
@@ -1332,11 +1382,11 @@ async function action(op,arg){
    state.external.candidates?.[i]&&delete state.external.candidates[i];
   }
   changed();
-  notice('Regla quitada del borrador. Pulsa «Guardar política» para conservar el cambio.');
+  notice(t("Regla quitada del borrador. Pulsa «Guardar política» para conservar el cambio."));
   return;
  }
  if(op==='defaults'){
-  modal('Default Rule','<p>Decisión para los paquetes que no coinciden con ninguna regla de la cadena.</p>'+Object.keys(chainInfo).map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?'Guardar':null,async o=>{
+  modal(t("Default Rule"),`<p>${t("Decisión para los paquetes que no coinciden con ninguna regla de la cadena.")}</p>`+Object.keys(chainInfo).map(c=>select(c,c,['accept','drop'],draft.drop_by_default?.includes(c)?'drop':'accept')).join(''),edit()?t("Guardar"):null,async o=>{
    draft.drop_by_default=Object.keys(o).filter(k=>o[k]==='drop');changed()
   });return
  }
@@ -1353,14 +1403,14 @@ async function action(op,arg){
  if(op==='object'){editObject(i);return}
  if(op==='rule'){editRule(i);return}
  if(op==='uses'){
-  const o=draft.objects[i];modal('Referencias de '+o.name,`<p>${uses(o).map(r=>esc(r.name)).join(', ')||'Sin referencias'}</p>`);return
+  const o=draft.objects[i];modal(t("Referencias de {0}",o.name),`<p>${uses(o).map(r=>esc(r.name)).join(', ')||t("Sin referencias")}</p>`);return
  }
  if(op==='deleteObject'||op==='deleteRule'){
   if(!edit())return;
   const list=op==='deleteObject'?draft.objects:draft.rules;
   if(list===draft.rules&&managedWebRule(list[i]))return;
-  if(list===draft.objects&&uses(list[i]).length)throw Error('Quita el objeto de los grupos y las reglas que lo usan antes de eliminarlo.');
-  if(confirm('¿Eliminar «'+list[i].name+'» del borrador?')){
+  if(list===draft.objects&&uses(list[i]).length)throw Error(t("Quita el objeto de los grupos y las reglas que lo usan antes de eliminarlo."));
+  if(confirm(t("¿Eliminar «{0}» del borrador?",list[i].name))){
    list.splice(i,1);
    if(dlg.open)dlg.close();
    changed();
@@ -1377,20 +1427,20 @@ async function action(op,arg){
   const policy=previous?state?.previous:draft;
   if(!policy)return;
   const batch=await api('preview',{policy});
-  const description=previous?'Lote de nftables generado a partir de la revisión anterior guardada.':'Lote de nftables generado a partir del borrador de esta sesión.';
-  modal(previous?'JSON Anterior':'JSON Actual',`<p class="muted">${description}</p><pre>${esc(JSON.stringify(batch,null,2))}</pre>`);
+  const description=previous?t("Lote de nftables generado a partir de la revisión anterior guardada."):t("Lote de nftables generado a partir del borrador de esta sesión.");
+  modal(previous?t("JSON Anterior"):t("JSON Actual"),`<p class="muted">${description}</p><pre>${esc(JSON.stringify(batch,null,2))}</pre>`);
   return;
  }
  if(op==='compare'){
-  modal('Comparar configuración',`<div class="split">${[state.active||blank(),draft].map((p,i)=>`<div><h3>${i?'Borrador':'Activa'}</h3><pre>${esc(JSON.stringify(p,null,2))}</pre></div>`).join('')}</div>`);return
+  modal(t("Comparar configuración"),`<div class="split">${[state.active||blank(),draft].map((p,i)=>`<div><h3>${i?t("Borrador"):t("Activa")}</h3><pre>${esc(JSON.stringify(p,null,2))}</pre></div>`).join('')}</div>`);return
  }
  if(op==='newUser'){
-  modal('Crear usuario',input('name','Usuario')+select('role','Rol',['viewer','auditor','editor','operator','admin'])+input('password','Contraseña','','password')+input('repeat','Repetir contraseña','','password'),'Crear',async o=>{await api('add_user',o);render()});return
+  modal(t("Crear usuario"),input('name',t("Usuario"))+select('role',t("Rol"),['viewer','auditor','editor','operator','admin'])+input('password',t("Contraseña"),'','password')+input('repeat',t("Repetir contraseña"),'','password'),t("Crear"),async o=>{await api('add_user',o);render()});return
  }
- if(op==='remove'){if(confirm('¿Eliminar el usuario '+arg+'?')){await api('remove_user',{name:arg});render()}return}
+ if(op==='remove'){if(confirm(t("¿Eliminar el usuario {0}?",arg))){await api('remove_user',{name:arg});render()}return}
  if(op==='confirm_listen'){await api(op);await reload();return}
  if(op==='discard'){
-  if(!dirty||!confirm('¿Descartar tus cambios sin guardar? Se conservará la última revisión guardada.'))return;
+  if(!dirty||!confirm(t("¿Descartar tus cambios sin guardar? Se conservará la última revisión guardada.")))return;
   draft=structuredClone((state.staged||state.active)||blank());
   importReview=false;dirty=false;ruleEditor=null;
   render();
@@ -1400,9 +1450,9 @@ async function action(op,arg){
   const p=op==='apply'?state.staged:state.previous;
   const replacing=op==='apply'&&state.external?.nftables.some(row=>row.table?.family==='inet'&&row.table.name===state.managed_table);
   const otherTables=op==='apply'&&state.external?.nftables.some(row=>row.table&&(row.table.family!=='inet'||row.table.name!==state.managed_table));
-  modal(op==='apply'?'Aplicar política':'Restaurar política anterior',`<p>${p?`Se instalarán ${p.rules.filter(r=>r.enabled).length} reglas activas en inet ${esc(state.managed_table)}.`:`Se retirará la tabla inet ${esc(state.managed_table)}.`}${op==='revert'&&state.staged?' La revisión guardada pendiente se descartará al confirmar.':''}${replacing?' La tabla existente se sustituirá al aplicar; si se cancela o caduca, se restaurará.':''}${otherTables?' Las demás tablas existentes seguirán activas y sus políticas pueden afectar al tráfico.':''} Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 30 segundos o se restaurará la política anterior.</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,'Continuar',async()=>{await api(op,{version:state.version});await reload()});return
+  modal(op==='apply'?t("Aplicar política"):t("Restaurar política anterior"),`<p>${p?t("Se instalarán {0} reglas activas en inet {1}.",p.rules.filter(r=>r.enabled).length,esc(state.managed_table)):t("Se retirará la tabla inet {0}.",esc(state.managed_table))}${op==='revert'&&state.staged?" "+t("La revisión guardada pendiente se descartará al confirmar."):''}${replacing?" "+t("La tabla existente se sustituirá al aplicar; si se cancela o caduca, se restaurará."):''}${otherTables?" "+t("Las demás tablas existentes seguirán activas y sus políticas pueden afectar al tráfico."):''} ${t("Podrías perder acceso a la consola. Abre otra conexión HTTPS y confirma en menos de 30 segundos o se restaurará la política anterior.")}</p><pre>${esc(JSON.stringify(p,null,2))}</pre>`,t("Continuar"),async()=>{await api(op,{version:state.version});await reload()});return
  }
- if(op==='cancel'&&!confirm('¿Cancelar esta instalación y restaurar la política confirmada?'))return;
+ if(op==='cancel'&&!confirm(t("¿Cancelar esta instalación y restaurar la política confirmada?")))return;
  await api(op,{version:state.version,policy:op==='update'?draft:undefined});
  await reload()
 }

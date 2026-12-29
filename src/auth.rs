@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn allows(&self, op: &str) -> bool {
         match op {
-            "dashboard" | "state" | "interfaces" | "external_policy" | "preview" | "me" | "logout" | "preferences" => true,
+            "dashboard" | "state" | "interfaces" | "external_policy" | "preview" | "me" | "logout" | "preferences" | "language" => true,
             "logs" | "history" => self.role != "viewer",
             "update" | "discard" => matches!(self.role.as_str(), "admin" | "operator" | "editor"),
             "apply" | "revert" | "confirm" | "cancel" => {
@@ -81,8 +81,19 @@ pub async fn verify(password: String, hash: String) -> Result<()> {
 impl Auth {
     pub fn new(dir: &Path) -> Result<Self> {
         let db = Connection::open(dir.join("web.db"))?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL,role TEXT NOT NULL);
+        db.execute_batch("CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL,role TEXT NOT NULL,language TEXT NOT NULL DEFAULT 'es');
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);")?;
+        let has_language: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='language')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_language {
+            db.execute(
+                "ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'es'",
+                [],
+            )?;
+        }
         let setup = !db.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |r| {
             r.get::<_, bool>(0)
         })?;
@@ -135,17 +146,43 @@ impl Auth {
         )
     }
 
-    pub fn add(&mut self, name: &str, role: &str, hash: String) -> Result<()> {
+    pub fn add(&mut self, name: &str, role: &str, hash: String, language: &str) -> Result<()> {
         Self::validate_name(name)?;
+        Self::validate_language(language)?;
         ensure(
             matches!(role, "admin" | "operator" | "editor" | "auditor" | "viewer"),
             "Rol desconocido",
         )?;
         self.db
-            .execute("INSERT INTO users VALUES(?,?,?)", params![name, hash, role])
+            .execute(
+                "INSERT INTO users(name,hash,role,language) VALUES(?,?,?,?)",
+                params![name, hash, role, language],
+            )
             .map_err(|_| "No se pudo crear el usuario")?;
         self.setup = false;
         self.activation.clear();
+        Ok(())
+    }
+
+    pub fn validate_language(language: &str) -> Result<()> {
+        ensure(
+            matches!(language, "es" | "en" | "fr" | "de"),
+            "Idioma no compatible",
+        )
+    }
+
+    pub fn language(&self, name: &str) -> Result<String> {
+        Ok(self
+            .db
+            .query_row("SELECT language FROM users WHERE name=?", [name], |row| row.get(0))?)
+    }
+
+    pub fn save_language(&self, name: &str, language: &str) -> Result<()> {
+        Self::validate_language(language)?;
+        self.db.execute(
+            "UPDATE users SET language=? WHERE name=?",
+            params![language, name],
+        )?;
         Ok(())
     }
 
@@ -226,6 +263,28 @@ impl Auth {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_users_receive_a_default_language() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("runfw-auth-{}", token()));
+        std::fs::create_dir(&dir)?;
+        let result = (|| {
+            let db = Connection::open(dir.join("web.db"))?;
+            db.execute_batch(
+                "CREATE TABLE users(name TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL,role TEXT NOT NULL);
+                 INSERT INTO users VALUES('Reader','test','viewer');",
+            )?;
+            drop(db);
+            let auth = Auth::new(&dir)?;
+            assert_eq!(auth.language("Reader")?, "es");
+            auth.save_language("reader", "de")?;
+            assert_eq!(auth.language("READER")?, "de");
+            Ok(())
+        })();
+        std::fs::remove_dir_all(&dir)?;
+        result
+    }
+
     #[test]
     fn passwords() {
         assert!(!password_ok("Abcdefghijkl"));

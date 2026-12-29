@@ -21,6 +21,7 @@ const assert=(condition,message)=>{if(!condition)throw Error(message)};
 const errors=[];
 window.addEventListener('error',event=>errors.push(event.message));
 (async()=>{
+ setLocale('es');
  user={name:'Test',role:'admin',preferences:{}};
  let saved={version:1,sync:'editor',staged:{objects:[],rules:[]}};
  let rejectPreview=false,liveInventory,externalFailure=false,previewedPolicy;
@@ -209,7 +210,7 @@ window.addEventListener('error',event=>errors.push(event.message));
   ],candidates:{2:imported,6:{...template,id:'import-template'},7:unwanted},runfw_tables:['runfw']}};
  liveInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
  tab='nat';await start();
- assert(page==='dashboard'&&$('h1').textContent==='Dashboard','Dashboard debe abrirse al iniciar sesión');
+ assert(page==='dashboard'&&$('h1').textContent===t("Dashboard"),'Dashboard debe abrirse al iniciar sesión');
  assert(dashboardRequests===1,'Al iniciar sesión debe haber una sola lectura');
  render();
  assert(dashboardRequests===1,'Redibujar el Dashboard no debe consultar contadores');
@@ -438,13 +439,13 @@ window.addEventListener('error',event=>errors.push(event.message));
  await chooseFile('{');
  assert(dlg.querySelector('button.primary').disabled&&$('#problem').textContent.includes('JSON'),'JSON inválido habilita importar');
  await chooseFile(JSON.stringify({objects:[group,{...host,value:'192.0.2.20'}]}));
- assert(dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('conflictos pendientes'),'Un conflicto permite importar sin revisión');
+ assert(dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes(t("Conflictos pendientes: {0}",1)),'Un conflicto permite importar sin revisión');
  assert(dlg.querySelectorAll('.import-object').length===2,'El conflicto no muestra ambos objetos');
  const conflictValue=dlg.querySelector('[data-import-side="incoming"] [name=value]');
  conflictValue.value='192.0.2.30';conflictValue.dispatchEvent(new Event('change',{bubbles:true}));
  const decision=dlg.querySelector('[data-import-decision] select');
  decision.value='replace';decision.dispatchEvent(new Event('change',{bubbles:true}));
- assert(!dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('2 objetos'),'Falta resumen tras resolver el conflicto');
+ assert(!dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes(t("Objetos para importar: {0}",2)),'Falta resumen tras resolver el conflicto');
  rejectPreview=true;
  await importForm.onsubmit(new Event('submit',{cancelable:true}));
  assert(dlg.open&&draft.objects.length===1,'La validación fallida modifica el borrador');
@@ -498,18 +499,39 @@ window.addEventListener('error',event=>errors.push(event.message));
  draft.rules.push({...anyRule,id:'missing',src:'missing-object'});
  let missingFailed=false;try{policyExport('filter')}catch{missingFailed=true}
  assert(missingFailed,'La exportación oculta referencias realmente inexistentes');
+ user=null;
+ gate(true);
+ const setup=$('#auth');
+ assert(setup.elements.language.options.length===4,'Faltan idiomas en el asistente');
+ setup.elements.name.value='Usuario de prueba';
+ setup.elements.language.value='fr';
+ setup.elements.language.dispatchEvent(new Event('change'));
+ assert(document.documentElement.lang==='fr'&&$('h1').textContent==='Configurez votre console','El asistente no cambia de idioma');
+ assert($('#auth').elements.name.value==='Usuario de prueba','Cambiar el idioma borra el formulario');
+ user={name:'Lector',role:'viewer',preferences:{},language:'fr'};
+ api=async(op,args)=>{
+  assert(op==='language'&&args.language==='de','Ajustes personales invoca una operación incorrecta');
+ };
+ await action('page','settings');
+ assert($('h1').textContent==='Paramètres'&&!$('#listenForm'),'Ajustes debe estar disponible para un lector sin acceso de administración');
+ const preferences=$('#languageForm');
+ preferences.elements.language.value='de';
+ await preferences.onsubmit(new Event('submit'));
+ assert(document.documentElement.lang==='de'&&$('h1').textContent==='Einstellungen','Ajustes no aplica el idioma guardado');
+ assert($('#languageForm').elements.language.value==='de','Ajustes no refleja el idioma guardado');
  document.getElementById('result').textContent='PASS: editor, grupos, revisión inicial e importación/exportación de objetos';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);
 """
 with tempfile.TemporaryDirectory(prefix="runfw-rule-editor-") as tmp:
     base = Path(tmp)
     (base / "app.js").write_text(app)
+    (base / "i18n.js").write_text((Path(__file__).resolve().parents[1] / "web/i18n.js").read_text())
     (base / "checks.js").write_text(checks)
     (base / "app.css").write_text((Path(__file__).resolve().parents[1] / "web/app.css").read_text())
     html = base / "index.html"
     html.write_text('<!doctype html><link rel="stylesheet" href="app.css"><main id="root"></main><dialog id="dialog"></dialog>'
                     '<div id="toast" hidden></div><pre id="result">PENDING</pre>'
-                    '<script src="app.js"></script><script src="checks.js"></script>')
+                    '<script src="i18n.js"></script><script src="app.js"></script><script src="checks.js"></script>')
     if "firefox" in Path(browser).name:
         report = []
         finished = threading.Event()

@@ -57,11 +57,14 @@ with tempfile.TemporaryDirectory() as tmp:
         code = (base / "activation").read_text()
         credentials = dict(name="admin", password=password, repeat=password)
         call("setup", 400, code="invalid", **credentials)
-        call("setup", code=code, **credentials)
+        call("setup", 400, code=code, language="it", **credentials)
+        call("setup", code=code, language="fr", **credentials)
         assert not (base / "activation").exists()
         call("setup", 400, code=code, **credentials)
         call("state", 400)
-        csrf = call("me")["user"]["csrf"]
+        profile = call("me")["user"]
+        assert profile["language"] == "fr"
+        csrf = profile["csrf"]
         state = call("state")
         assert state["sync"] == "editor" and state["active"] is None
         policy = state["staged"]
@@ -101,13 +104,21 @@ with tempfile.TemporaryDirectory() as tmp:
         version = call("state")["version"]
         call("logout")
         call("login", name="reader", password=password)
-        csrf = call("me")["user"]["csrf"]
+        profile = call("me")["user"]
+        assert profile["language"] == "es"
+        csrf = profile["csrf"]
+        call("language", 400, language="it")
+        call("language", language="de")
+        assert call("me")["user"]["language"] == "de"
         call("settings", 400)
         call("discard", 400, version=version)
         assert call("state")["staged"] == policy
         call("logout")
         call("login", name="admin", password=password)
-        csrf = call("me")["user"]["csrf"]
+        profile = call("me")["user"]
+        assert profile["language"] == "fr"
+        csrf = profile["csrf"]
+        call("language", language="en")
         with socket.socket() as test:
             test.bind(("127.0.0.1",0))
             abandoned_port = test.getsockname()[1]
@@ -122,8 +133,10 @@ with tempfile.TemporaryDirectory() as tmp:
     proc = launch()
     try:
         assert not call("me")["setup"]
-        call("login", name="admin", password=password)
-        csrf = call("me")["user"]["csrf"]
+        call("login", name="ADMIN", password=password)
+        profile = call("me")["user"]
+        assert profile["language"] == "en"
+        csrf = profile["csrf"]
         assert call("state")["staged"] == policy
         call("discard", version=call("state")["version"])
         assert call("history")[0][2] == "discard"
