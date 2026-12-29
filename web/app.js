@@ -120,7 +120,7 @@ function gate(setup){
  ${setup?`${languageSelect()}<p class="muted">${t("Comprueba la huella SHA-256 en la consola local antes de introducir el código de activación.")}</p>${input('code',t("Código de activación"),'','password','required autocomplete="off"')}`:''}
  ${input('name',t("Usuario"),'','text','required maxlength="40" autocomplete="username"')}${input('password',t("Contraseña"),'','password',`required autocomplete="${setup?'new':'current'}-password"`)}
  ${setup?input('repeat',t("Repetir contraseña"),'','password','required autocomplete="new-password"')+`<small>${t("Al menos 12 caracteres, una mayúscula, una minúscula y un símbolo.")}</small>`:''}
- <button class="primary">${setup?t("Crear administrador"):t("Entrar")}</button></form></section></div>`;
+ <button class="primary">${setup?t("Crear administrador"):t("Entrar")}</button><p class="auth-error" role="alert" hidden></p></form></section></div>`;
  const form=$('#auth'),language=form.elements.namedItem('language');
  if(language)language.onchange=()=>{
   const {language:next,...values}=Object.fromEntries(new FormData(form));
@@ -135,7 +135,11 @@ function gate(setup){
   const data=Object.fromEntries(new FormData(form)),submit=form.querySelector('button');
   submit.disabled=true;
   if(language)language.disabled=true;
-  try{await api(setup?'setup':'login',data);await start()}catch(e){notice(e.message)}
+  try{await api(setup?'setup':'login',data);await start()}catch(e){
+   const error=$('#auth .auth-error');
+   if(error){error.textContent=e.message;error.hidden=false}
+   else notice(e.message);
+  }
   finally{submit.disabled=false;if(language)language.disabled=false}
  };
 }
@@ -241,7 +245,6 @@ function render(){
  <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit',t("Cerrar sesión"))}</div></aside>
  <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh',t("Recargar"))}${theme()}</div></header>
  <div class="content">
- ${waiting?`<div class="banner row"><strong>${t("Política temporal hasta {0}. Confirma desde una conexión HTTPS nueva.",date(waiting.until))}</strong><div>${button('cancel',t("Revertir ahora"),'','',!canApply())}${button('confirm',t("Confirmar"),'','primary',!canApply())}</div></div>`:''}
  ${!state?`<div class="banner"><strong>${t("No hay conexión con el motor de RunFW.")}</strong> ${t("Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.")}${detail?`<p class="muted">${t("Detalle:")} ${esc(detail)}</p>`:''}</div>`:''}
  ${state&&sync==='error'?`<div class="banner"><strong>${t("La consola está conectada, pero nftables no responde.")}</strong> ${t("Comprueba que nft esté instalado y que el servicio del motor tenga permisos para consultar el firewall.")}${detail?`<p class="muted">${t("Detalle:")} ${esc(detail)}</p>`:''}</div>`:''}
  ${state&&sync==='drift'?`<div class="banner warning"><strong>${t("La consola está conectada.")}</strong> ${t("La tabla inet {0} tiene cambios externos. Revisa el firewall antes de aplicar cambios.",esc(state.managed_table||'runfw'))}</div>`:''}
@@ -254,7 +257,31 @@ function render(){
  else if(page==='objects')objects();
  else if(page==='dashboard')renderDashboard();
  else loadPage(page).catch(e=>notice(e.message));
+ showPendingPolicy(waiting);
 }
+function showPendingPolicy(waiting){
+ if(!waiting){if(dlg.dataset.pendingPolicy){dlg.close();delete dlg.dataset.pendingPolicy;dlg.classList.remove('pending-policy-dialog')}return}
+ if(dlg.dataset.pendingPolicy===String(waiting.until))return;
+ if(dlg.open)dlg.close();
+ dlg.dataset.pendingPolicy=String(waiting.until);
+ dlg.classList.add('pending-policy-dialog');
+ dlg.innerHTML=`<div class="stack"><h2>${t("Política pendiente de confirmación")}</h2><p>${t("Si no se confirma en 30 segundos desde el navegador, se restaurará al estado previo.")}</p><p>${t("Abre una conexión HTTPS nueva para confirmar la política.")}</p><strong class="pending-policy-time" role="timer"></strong><div class="actions">${button('cancel',t("Revertir ahora"),'','',!canApply())}${button('confirm',t("Confirmar"),'','primary',!canApply())}</div><p id="problem" role="alert" class="red"></p></div>`;
+ dlg.showModal();
+ updatePendingPolicyTime();
+}
+let pendingPolicyReloading=false;
+function updatePendingPolicyTime(){
+ if(!dlg.dataset.pendingPolicy)return;
+ const seconds=Math.max(0,Math.ceil(Number(dlg.dataset.pendingPolicy)-Date.now()/1000));
+ const time=dlg.querySelector('.pending-policy-time');
+ if(time)time.textContent=t("Tiempo restante: {0} s",seconds);
+ if(seconds===0&&!pendingPolicyReloading){
+  pendingPolicyReloading=true;
+  reload().catch(e=>notice(e.message)).finally(()=>{pendingPolicyReloading=false});
+ }
+}
+setInterval(updatePendingPolicyTime,1000);
+dlg.addEventListener('cancel',e=>{if(dlg.dataset.pendingPolicy)e.preventDefault()});
 function explorerPanel(){
  return `<section class="panel"><div class="row bar"><h3>${t("Explorer")}</h3>${mini('object','plus',t("Crear objeto"),!edit())}</div><div class="bar">${search('explorer',t("Buscar por nombre, valor o Tags…"))}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty(t("Sin objetos"),t("Crea un objeto o un grupo con +"),'objects')}</div></section>`;
 }
@@ -588,7 +615,7 @@ function jsonImport(title,description,prepare,noun,review={}){
 }
 
 function modal(title,body,save,submit,extraAction=''){
- dlg.classList.remove('import-review');
+ dlg.classList.remove('import-review','pending-policy-dialog');
  dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close',t("Cerrar"))}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${extraAction}${button('close',save?t("Cancelar"):t("Cerrar"))}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
  dlg.showModal();
  dlg.querySelector('form').onsubmit=async e=>{

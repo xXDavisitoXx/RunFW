@@ -1171,12 +1171,17 @@ mod tests {
         assert!(dispatch(&mut db, cmd("confirm", v), true).await.is_err());
         invoke!("confirm");
         assert_eq!(load(&db).unwrap().active, staged);
+        let confirmed_snapshot = load(&db).unwrap().snapshot;
         invoke!("update");
         invoke!("apply");
         let mut state = load(&db).unwrap();
         state.pending.as_mut().unwrap().until = 0;
         save(&mut db, &mut state, "test", "timeout").unwrap();
         recover(&mut db, false, false).await.unwrap();
+        assert!(load(&db).unwrap().pending.is_none());
+        assert_eq!(load(&db).unwrap().active, staged);
+        assert_eq!(load(&db).unwrap().snapshot, confirmed_snapshot);
+        assert_eq!(current(DEFAULT_TABLE).await.unwrap(), confirmed_snapshot);
         assert_eq!(invoke!("state")["sync"], "ok");
         invoke!("update");
         invoke!("revert");
