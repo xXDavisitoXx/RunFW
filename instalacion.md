@@ -25,15 +25,34 @@ curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-run
 
 El desinstalador se guarda en `/usr/local/libexec/runfw/uninstall.sh`, por lo que también puedes ejecutar `sudo sh /usr/local/libexec/runfw/uninstall.sh` sin descargar nada. Detiene y deshabilita los servicios, retira binario, unidades, directorios de datos, sockets y cuentas creadas por este instalador. Conserva las cuentas preexistentes y las tablas sin marcador de propiedad. No borra copias que hayas guardado en otras rutas ni el historial global de journald o del navegador.
 
-### Instalación desde el código fuente
+### Probar la instalación antes de publicar la release
 
-Si ya existe `target/release/runfw`, desde la raíz del repositorio ejecuta el mismo instalador en modo local:
+Si ya existe `target/release/runfw`, desde la raíz del repositorio ejecuta:
 
 ```sh
 sh install-runfw.sh --local
 ```
 
-Este modo solicita `sudo` y usa el binario compilado sin descargar ni compilar. Si necesitas compilarlo primero, con Rust, Cargo y un compilador C (`cc`) ejecuta:
+Si tu terminal está dentro de `deploy`, como en el ejemplo anterior, vuelve primero a la raíz:
+
+```sh
+cd ..
+sh install-runfw.sh --local
+```
+
+`--local` solicita `sudo` y usa el binario existente. No descarga una release ni compila nada. `deploy/install-system.sh` es el paso interno que se ejecuta como root; no lo lances directamente con `sh` como usuario habitual.
+
+Después de probar, desinstala desde la raíz del repositorio con:
+
+```sh
+sh install-runfw.sh uninstall
+```
+
+Este comando borra los datos instalados en `/var/lib/runfw-engine` y `/var/lib/runfw-web`, además de los servicios y las tablas nftables propias. Guarda antes cualquier política, cuenta o certificado que quieras conservar.
+
+### Compilar durante el desarrollo
+
+Si necesitas compilar el binario primero, con Rust, Cargo y un compilador C (`cc`) ejecuta desde la raíz:
 
 ```sh
 sh deploy/start-local.sh
