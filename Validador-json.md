@@ -69,7 +69,7 @@ Access Control muestra los cinco hooks en orden: PREROUTING, INPUT, FORWARD, OUT
 
 La propiedad `chain` sigue indicando el hook. El motor envía las reglas `accept`/`drop` de routing a cadenas de tipo `filter` independientes, llamadas `prerouting_filter` y `postrouting_filter`, con prioridad 0. Así se evalúan todos los paquetes. PREROUTING se filtra después de DNAT (prioridad -100) y POSTROUTING antes de SNAT (prioridad 100). Ambas cadenas nuevas aceptan por defecto salvo configuración explícita.
 
-Al crear o editar una regla, la cadena habilita las acciones NAT compatibles. Al guardar, la regla aparece en la pestaña **NAT**. Las cadenas de tipo NAT tienen política `accept`.
+Al crear o editar una regla en la pestaña **NAT**, el selector muestra las acciones de traducción compatibles con la cadena elegida. Las cadenas de tipo NAT tienen política `accept`.
 
 | Acción | Cadenas | Valor de `target` |
 |---|---|---|

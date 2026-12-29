@@ -209,6 +209,7 @@ const natActions={
  postrouting:['snat','masquerade']
 };
 const isNatRule=rule=>(natActions[rule.chain]||[]).includes(rule.action);
+const filterActions=chain=>['prerouting','postrouting'].includes(chain)?['accept','drop']:['accept','drop','reject'];
 
 function policy(){
  const tabs=`<div class="tabs">${button('tab:filter','Access Control','',tab==='filter'?'active':'')}${button('tab:nat','NAT','',tab==='nat'?'active':'')}${state&&state.sync!=='editor'?button('tab:external','nftables existente','',tab==='external'?'active':''):''}${button('preview','JSON Actual')}${button('previousPreview','JSON Anterior','','',!state?.previous,state?.previous?'JSON Anterior':'Aún no hay una revisión anterior guardada')}${button('compare','Comparar')}${button('defaults','Cadenas')}</div>`;
@@ -242,7 +243,7 @@ function policy(){
  <div class="bar muted">Default Rule · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
  <div id="rule-editor-slot"></div>
  <section class="panel rule-details"><div class="bar"><h3>Detalles de la regla</h3></div><div class="pad info">${r?`<strong>${esc(r.name)}</strong><p>${esc(r.comment)}</p><p class="muted">${r.family?`Familia: ${r.family==='ip'?'IPv4':'IPv6'} · `: ''}Entrada: ${esc(r.input||'Any')} · Salida: ${esc(r.output||'Any')} · Traducción: ${esc(r.target||'—')}</p><div class="row"><code>${esc(r.id)}</code>${user.role!=='viewer'?button('ruleLogs','Consultar logs','logs'):''}</div>`:'Selecciona una regla para consultar sus interfaces, comentario e identificador.'}</div></section></div>${explorer?explorerPanel():''}</div>`;
- if(ruleEditor)$('#rule-editor-slot').append(ruleEditor);
+ if(ruleEditor?.dataset.policyTab===tab)$('#rule-editor-slot').append(ruleEditor);
 }
 function existingRules(external=state?.external){
  if(!external)return [];
@@ -436,18 +437,24 @@ function closePicker(form,focus=false){
 }
 function editRule(i){
  if(ruleEditor){
+  if(ruleEditor.dataset.policyTab!==tab){
+   tab=ruleEditor.dataset.policyTab;
+   policy();
+  }
   ruleEditor.querySelector(edit()?'[name=name]':'[data-op=closeRule]').focus();
   return;
  }
  const natEditor=tab==='nat';
  const item=draft.rules[i]||{id:newId(),enabled:true,counter:true,chain:natEditor?'prerouting':'input'};
  const editorHooks=Object.keys(natEditor?natActions:chainInfo);
- const editorActions=natEditor?natActions[item.chain]:['accept','drop','reject','dnat','snat','masquerade','redirect'];
+ const actionsForChain=natEditor?chain=>natActions[chain]:filterActions;
+ const editorActions=actionsForChain(item.chain);
  const editable=edit()&&!managedWebRule(item);
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
  form.className='panel rule-editor';
  form.dataset.ruleId=i===undefined?'':item.id;
+ form.dataset.policyTab=tab;
  form.setAttribute('aria-labelledby','rule-editor-title');
  form.innerHTML=`<div class="row bar"><h3 id="rule-editor-title">${i===undefined?'Nueva regla':editable?'Editar regla':'Detalles de la regla'}</h3>
  ${mini('closeRule','close','Cerrar editor')}</div>
@@ -558,12 +565,6 @@ function editRule(i){
  document.addEventListener('click',closeCtMenu);
  [ctAny,ctNone,...ctOptions].forEach(option=>option.onchange=updateCt);updateCt();
  function updateAction(){
-  if(!natEditor){
-   const filters=['prerouting','postrouting'].includes(chain.value)?['accept','drop']:['accept','drop','reject'];
-   const allowed=[...filters,...(natActions[chain.value]||[])];
-   for(const opt of act.options)opt.disabled=!allowed.includes(opt.value);
-   if(!allowed.includes(act.value))act.value='accept';
-  }
   const kind=targetKind(act.value);
   if(kind!==previousTargetKind)target.value='';
   previousTargetKind=kind;
@@ -575,12 +576,10 @@ function editRule(i){
   renderInterfaces();
  }
  chain.onchange=()=>{
-  if(natEditor){
-   const current=act.value;
-   const actions=natActions[chain.value];
-   act.replaceChildren(...actions.map(action=>new Option(action,action)));
-   act.value=actions.includes(current)?current:actions[0];
-  }
+  const current=act.value;
+  const actions=actionsForChain(chain.value);
+  act.replaceChildren(...actions.map(action=>new Option(action,action)));
+  act.value=actions.includes(current)?current:actions[0];
   updateAction();
  };
  act.onchange=updateAction;
@@ -1104,7 +1103,7 @@ async function action(op,arg){
  await reload()
 }
 document.addEventListener('click',e=>{
- const openPicker=ruleEditor?.querySelector('[aria-expanded="true"]');
+ const openPicker=ruleEditor?.querySelector('[data-picker][aria-expanded="true"]');
  if(openPicker&&!openPicker.closest('[data-operand]').contains(e.target))closePicker(ruleEditor);
  const logPicker=$('#log-object-picker');
  if(logPicker&&!logPicker.hidden&&!e.target.closest('#log-object-picker,[data-op=logPicker]')){logPicker.hidden=true;$('[data-op=logPicker]')?.setAttribute('aria-expanded','false')}

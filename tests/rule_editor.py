@@ -247,8 +247,7 @@ window.addEventListener('error',event=>errors.push(event.message));
   form.elements.name.value=hook+' filtro';
   form.querySelector(`[data-chain="${hook}"]`).click();
   assert(form.elements.action.value==='accept','Filtrado convertido a NAT');
-  const allowed=hook==='prerouting'?'accept,drop,dnat,redirect':'accept,drop,snat,masquerade';
-  assert([...form.elements.action.options].filter(o=>!o.disabled).map(o=>o.value).join(',')===allowed,'Acciones incompatibles con routing');
+  assert([...form.elements.action.options].map(o=>o.value).join(',')==='accept,drop','Acciones incompatibles con routing en Access Control');
   const unavailable=hook==='prerouting'?'output':'input';
   assert(form.elements[unavailable].readOnly,'Interfaz incompatible editable');
   await form.onsubmit(new Event('submit',{cancelable:true}));
@@ -289,19 +288,25 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(document.querySelectorAll('#rules [data-row]').length===3,'Faltan reglas de filtrado tras recargar');
  editRule(0);form=ruleEditor;
  assert(form.elements.action.value==='accept'&&form.elements.chain.value==='prerouting','La edición cambia la acción');
+ assert([...form.elements.action.options].map(option=>option.value).join(',')==='accept,drop','La edición de filtrado ofrece acciones incompatibles');
  await form.onsubmit(new Event('submit',{cancelable:true}));
  assert(tab==='filter','Editar routing abre NAT');
  editRule();form=ruleEditor;
- for(const [hook,allowed] of [
-  ['input','accept,drop,reject,snat'],
-  ['forward','accept,drop,reject'],
-  ['output','accept,drop,reject,dnat,redirect']
- ]){
+ for(const hook of ['input','forward','output']){
   form.querySelector(`[data-chain="${hook}"]`).click();
-  assert([...form.elements.action.options].filter(option=>!option.disabled).map(option=>option.value).join(',')===allowed,'Acciones incorrectas en '+hook);
+  assert([...form.elements.action.options].map(option=>option.value).join(',')==='accept,drop,reject','Acciones incorrectas en Access Control '+hook);
  }
- form.elements.action.value='dnat';
- form.elements.action.dispatchEvent(new Event('change'));
+ form.elements.action.value='reject';
+ form.querySelector('[data-chain="postrouting"]').click();
+ assert(form.elements.action.value==='accept','Reject se conserva en una cadena incompatible');
+ await action('tab','nat');
+ assert(!form.isConnected,'El editor de Access Control aparece en NAT');
+ await action('tab','filter');
+ assert(form.isConnected,'El editor de Access Control se pierde al volver');
+ closeRule();
+ await action('tab','nat');
+ editRule();form=ruleEditor;
+ form.querySelector('[data-chain="output"]').click();
  form.elements.target.value='192.0.2.10';
  form.elements.action.value='redirect';
  form.elements.action.dispatchEvent(new Event('change'));
@@ -311,7 +316,7 @@ window.addEventListener('error',event=>errors.push(event.message));
  form.elements.service.value='80';
  form.elements.target.value='8080';
  await form.onsubmit(new Event('submit',{cancelable:true}));
- assert(!ruleEditor&&tab==='nat'&&$('#rules [data-row][data-chain="output"]'),'Redirect creado desde Access Control no aparece en NAT');
+ assert(!ruleEditor&&tab==='nat'&&$('#rules [data-row][data-chain="output"]'),'Redirect creado en NAT no aparece en OUTPUT');
  await action('update');await reload();
  const redirectIndex=draft.rules.findIndex(rule=>rule.action==='redirect');
  editRule(redirectIndex);form=ruleEditor;
