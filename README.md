@@ -7,18 +7,18 @@ Consola HTTPS para administrar una tabla de nftables en Linux. El motor y el ser
 En Linux x86_64 con systemd, instala la última release publicada sin Rust ni compilador:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-runfw.sh | sh
 ```
 
-El script comprueba `sudo` (si no eres root), `nftables`, `journalctl`, el grupo `systemd-journal` y las herramientas de descarga; verifica la suma SHA-256 del paquete y configura los servicios. Si prefieres inspeccionarlo antes, descarga [install.sh](install.sh) y ejecútalo con `sh install.sh`. Una actualización con el mismo comando conserva la cuenta, el certificado y las políticas.
+El script comprueba `sudo` (si no eres root), `nftables`, `journalctl`, el grupo `systemd-journal` y las herramientas de descarga; verifica la suma SHA-256 del paquete y configura los servicios. Si prefieres inspeccionarlo antes, descarga [install-runfw.sh](install-runfw.sh) y ejecútalo con `sh install-runfw.sh`. Una actualización con el mismo comando conserva la cuenta, el certificado y las políticas.
 
 Para desinstalar y borrar los datos de RunFW y sus tablas nftables propias:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh -s -- uninstall
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-runfw.sh | sh -s -- uninstall
 ```
 
-También puedes ejecutar `sh install.sh uninstall` con el script descargado. La desinstalación elimina las cuentas y grupos que creó el instalador, pero conserva cuentas preexistentes y tablas nftables sin marca de propiedad RunFW. Haz una copia de las políticas y certificados que quieras conservar antes de desinstalar. Consulta la [guía de instalación](instalacion.md) para los requisitos y los detalles.
+También puedes ejecutar `sh install-runfw.sh uninstall` con el script descargado. La desinstalación elimina las cuentas y grupos que creó el instalador, pero conserva cuentas preexistentes y tablas nftables sin marca de propiedad RunFW. Haz una copia de las políticas y certificados que quieras conservar antes de desinstalar. Consulta la [guía de instalación](instalacion.md) para los requisitos y los detalles.
 
 ### Instalación desde el código fuente
 

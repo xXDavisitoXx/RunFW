@@ -12,7 +12,7 @@
 Detén cualquier instancia anterior de RunFW que estés ejecutando en la terminal con `Ctrl+C`. Para instalar la última release publicada, ejecuta con tu usuario habitual:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-runfw.sh | sh
 ```
 
 El script comprueba los requisitos, descarga `runfw-linux-x86_64.tar.gz` de la última release y verifica su SHA-256 antes de pedir a root que instale el binario y las unidades. No compila ni necesita Rust en el equipo de destino. Puedes volver a ejecutarlo para actualizar sin borrar `/var/lib/runfw-engine` ni `/var/lib/runfw-web`.
@@ -20,7 +20,7 @@ El script comprueba los requisitos, descarga `runfw-linux-x86_64.tar.gz` de la �
 Para desinstalar, incluyendo los datos privados y las tablas nftables marcadas como propias de RunFW:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh -s -- uninstall
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-runfw.sh | sh -s -- uninstall
 ```
 
 El desinstalador se guarda en `/usr/local/libexec/runfw/uninstall.sh`, por lo que también puedes ejecutar `sudo sh /usr/local/libexec/runfw/uninstall.sh` sin descargar nada. Detiene y deshabilita los servicios, retira binario, unidades, directorios de datos, sockets y cuentas creadas por este instalador. Conserva las cuentas preexistentes y las tablas sin marcador de propiedad. No borra copias que hayas guardado en otras rutas ni el historial global de journald o del navegador.

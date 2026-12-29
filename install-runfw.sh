@@ -6,7 +6,7 @@ RELEASE_BASE=https://github.com/xXDavisitoXx/RunFW/releases/latest/download
 case "${1:-install}" in
     install|--install) [ "$#" -le 1 ] || exit 2; runfw_action=install ;;
     uninstall|--uninstall) [ "$#" -le 1 ] || exit 2; runfw_action=uninstall ;;
-    *) echo "Uso: sh install.sh [install|uninstall]" >&2; exit 2 ;;
+    *) echo "Uso: sh install-runfw.sh [install|uninstall]" >&2; exit 2 ;;
 esac
 
 if [ "$(uname -s)" != Linux ]; then
