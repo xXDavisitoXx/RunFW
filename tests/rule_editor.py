@@ -340,7 +340,62 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(dlg.querySelector('h2').textContent==='JSON Anterior'&&previewedPolicy.rules[0].name==='Revisión anterior','JSON Anterior debe compilar la revisión guardada');
  dlg.close();
  assert(!errors.length,errors.join('; '));
- document.getElementById('result').textContent='PASS: crear, selectores, guardar, recargar, validar, editar, grupos y revisión inicial';
+ // Intercambio de objetos: importar de otro RunFW sin alterar reglas ni referencias existentes.
+ page='objects';
+ const host={id:'host',name:'Servidor',kind:'address',value:'192.0.2.10',comment:'Equipo',icon:'database',color:'orange'};
+ const group={id:'group',name:'Servidores',kind:'address-group',value:'',members:['host'],comment:'Grupo'};
+ draft={objects:[structuredClone(host)],rules:[{id:'kept-rule',src:'host'}]};render();
+ const toolbar=$('[data-filter=objs]').closest('.bar');
+ assert(toolbar.firstElementChild.contains($('[data-filter=objs]')),'El buscador debe estar a la izquierda');
+ $('[data-filter=objs]').value='inexistente';
+ const exported=objectExport();
+ assert(exported.format==='runfw-objects'&&exported.version===1&&exported.objects.length===1,'La exportación depende del filtro');
+ exported.objects[0].name='Cambiado';
+ assert(draft.objects[0].name==='Servidor','La exportación modifica el borrador');
+ for(const source of [[group,host],{objects:[group,host],rules:[]},{staged:{objects:[group,host]},active:{objects:[]}},{staged:null,active:{objects:[group,host]}},{format:'runfw-objects',version:1,objects:[group,host]}]){
+  const result=prepareObjectImport(source),added=result.policy.objects.slice(1);
+  assert(result.count===2&&result.renamed===1,'Conteo incorrecto de importación');
+  assert(added[0].members[0]===added[1].id&&added[1].id!=='host','Las referencias del grupo no se remapean');
+  assert(added[1].name==='Servidor (importado 1)'&&added[1].icon==='database'&&added[1].color==='orange','Se pierden nombres o apariencia');
+  assert(result.policy.rules[0].src==='host'&&draft.objects.length===1,'La importación altera objetos o reglas existentes');
+ }
+ for(const source of [{objects:[group]},{objects:[host,host]},{format:'runfw-objects',version:2,objects:[host]},{objects:[]},{objects:[{...host,members:'host'}]}]){
+  let failed=false;try{prepareObjectImport(source)}catch{failed=true}
+  assert(failed&&draft.objects.length===1,'Debe rechazar archivos incompletos sin cambiar el borrador');
+ }
+ await action('importObjects');
+ let importForm=dlg.querySelector('form');
+ const chooseFile=async text=>{
+  const transfer=new DataTransfer();transfer.items.add(new File([text],'objetos.json',{type:'application/json'}));
+  importForm.elements.file.files=transfer.files;await importForm.elements.file.onchange();
+ };
+ await chooseFile('{');
+ assert(dlg.querySelector('button.primary').disabled&&$('#problem').textContent.includes('JSON'),'JSON inválido habilita importar');
+ await chooseFile(JSON.stringify({objects:[group,host]}));
+ assert(!dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('2 objetos'),'Falta resumen de importación');
+ rejectPreview=true;
+ await importForm.onsubmit(new Event('submit',{cancelable:true}));
+ assert(dlg.open&&draft.objects.length===1,'La validación fallida modifica el borrador');
+ rejectPreview=false;
+ await importForm.onsubmit(new Event('submit',{cancelable:true}));
+ assert(!dlg.open&&draft.objects.length===3&&dirty,'La importación no llega al borrador');
+ assert(draft.objects[1].members[0]===draft.objects[2].id&&draft.rules[0].src==='host','Referencias dañadas tras importar');
+ await action('update');await reload();
+ assert(draft.objects.length===3&&!dirty,'Los objetos importados no se conservan al guardar y recargar');
+ const nativeCreate=URL.createObjectURL,nativeClick=HTMLAnchorElement.prototype.click;
+ let download,downloadName;
+ URL.createObjectURL=blob=>{download=blob;return 'blob:test'};
+ HTMLAnchorElement.prototype.click=function(){downloadName=this.download};
+ await action('exportObjects');
+ URL.createObjectURL=nativeCreate;HTMLAnchorElement.prototype.click=nativeClick;
+ assert(JSON.parse(await download.text()).objects.length===3&&downloadName.startsWith('runfw-objetos-'),'El botón no descarga todos los objetos');
+ user.role='viewer';render();
+ assert($('[data-op=importObjects]').disabled&&!$('[data-op=exportObjects]').disabled,'Permisos incorrectos de importación/exportación');
+ await action('importObjects');assert(!dlg.open,'Un lector puede importar objetos');
+ user.role='admin';state.pending={};render();
+ assert($('[data-op=importObjects]').disabled,'Se puede importar durante una aplicación pendiente');
+ state.pending=null;
+ document.getElementById('result').textContent='PASS: editor, grupos, revisión inicial e importación/exportación de objetos';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);
 """
 with tempfile.TemporaryDirectory(prefix="runfw-rule-editor-") as tmp:

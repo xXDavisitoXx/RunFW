@@ -237,7 +237,7 @@ function policy(){
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  ${tabs}
- <div class="row bar"><div class="actions">${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
+ <div class="row bar"><div class="actions">${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}${button('importPolicies','Importar Políticas','down','',!edit())}${button('exportPolicies','Exportar Políticas','up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -294,7 +294,135 @@ function externalPolicy(){
 const nativeExpressions=rule=>(rule.expr||[]).map(expr=>Object.keys(expr).join(', ')).join(' · ');
 function objects(){
  const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
- $('#view').innerHTML=`<div class="panel"><div class="bar row"><h2>Explorer</h2><div class="actions">${search('objs','Buscar objetos…')}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
+ $('#view').innerHTML=`<div class="panel"><div class="bar row"><div class="actions"><h2>Explorer</h2>${search('objs','Buscar objetos…')}</div><div class="actions">${button('importObjects','Importar Objetos','down','',!edit())}${button('exportObjects','Exportar Objetos','up','',!draft.objects.length)}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
+}
+
+function objectExport(){
+ return {format:'runfw-objects',version:1,objects:structuredClone(draft.objects)};
+}
+function downloadJson(data,name){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const link=document.createElement('a');link.href=url;link.download=`runfw-${name}-${new Date().toISOString().slice(0,10)}.json`;
+ document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+const policyScope=scope=>scope==='nat'?'NAT':'Access Control';
+function mapRuleOperands(rule,map){
+ const walk=value=>Array.isArray(value)?value.map(walk):map(value);
+ const copy=structuredClone(rule);
+ for(const field of ['src','dst','service'])copy[field]=walk(copy[field]);
+ return copy;
+}
+function policyExport(scope){
+ if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
+ const rules=draft.rules.filter(r=>!managedWebRule(r)&&isNatRule(r)===(scope==='nat')).map(rule=>mapRuleOperands(rule,value=>{
+  if(typeof value!=='string')return value;
+  const object=draft.objects.find(o=>o.id===value);
+  if(!object)throw Error('La regla hace referencia a un objeto que no existe.');
+  return {object:object.name};
+ }));
+ return {format:'runfw-policies',version:1,scope,rules};
+}
+function preparePolicyImport(data,scope){
+ if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
+ if(data?.format!==undefined&&(data.format!=='runfw-policies'||data.version!==1||data.scope!==scope))throw Error(`El archivo no corresponde a ${policyScope(scope)}. Cada panel importa solo sus políticas.`);
+ const source=Array.isArray(data)?{rules:data}:data?.rules?data:data?.staged??data?.active;
+ if(!Array.isArray(source?.rules))throw Error('El archivo no contiene políticas de RunFW.');
+ const ids=new Set(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
+ const rules=source.rules.filter(r=>{
+  if(!r||typeof r!=='object'||Array.isArray(r)||typeof r.id!=='string'||!r.id||ids.has(r.id)||typeof r.chain!=='string'||typeof r.action!=='string')throw Error('Archivo de políticas inválido: revisa las reglas y sus identificadores.');
+  ids.add(r.id);
+  return !managedWebRule(r)&&isNatRule(r)===(scope==='nat');
+ }).map(rule=>{
+  const copy=mapRuleOperands(rule,value=>{
+   let name;
+   if(typeof value==='string'){
+    name=source.objects?.find(o=>o.id===value)?.name;
+    if(!name)throw Error('La copia no incluye el nombre de un objeto referenciado. Usa una exportación de políticas de RunFW.');
+   }else if(value&&typeof value==='object'&&Object.hasOwn(value,'object')){
+    if(Object.keys(value).length!==1||typeof value.object!=='string')throw Error('Referencia de objeto inválida.');
+    name=value.object;
+   }else return value;
+   const object=draft.objects.find(o=>o.name.toLocaleLowerCase()===name.toLocaleLowerCase());
+   if(!object)throw Error(`Falta el objeto «${name}». Impórtalo primero desde Objetos. No se han importado políticas.`);
+   return object.id;
+  });
+  do{copy.id=newId()}while(usedIds.has(copy.id));usedIds.add(copy.id);
+  return copy;
+ });
+ if(!rules.length)throw Error(`El archivo no contiene reglas para ${policyScope(scope)}.`);
+ if(draft.rules.length+rules.length>1000)throw Error('Máximo 1000 reglas en total.');
+ const policy=structuredClone(draft);
+ for(const rule of rules){
+  const end=scope==='filter'?policy.rules.findIndex(r=>r.chain===rule.chain&&['default-input-drop','output-default-allow'].includes(r.id)):-1;
+  policy.rules.splice(end===-1?policy.rules.length:end,0,rule);
+ }
+ return {policy,count:rules.length};
+}
+function importPolicies(){
+ if(!edit()||!['filter','nat'].includes(tab))return;
+ const scope=tab;
+ jsonImport(`Importar Políticas · ${policyScope(scope)}`,`<p>Se añadirán únicamente las reglas de ${policyScope(scope)} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.</p><p>Si las reglas usan objetos, deben existir con el mismo nombre: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.</p>`,data=>preparePolicyImport(data,scope),'reglas');
+}
+function prepareObjectImport(data){
+ if(data?.format!==undefined&&(data.format!=='runfw-objects'||data.version!==1))throw Error('Formato o versión de objetos no compatible.');
+ const source=Array.isArray(data)?data:data?.objects??data?.staged?.objects??data?.active?.objects;
+ if(!Array.isArray(source)||!source.length)throw Error('El archivo no contiene objetos. Usa una exportación de objetos, una política o una copia de estado JSON de RunFW.');
+ if(source.length+draft.objects.length>2000)throw Error('Máximo 2000 objetos en total.');
+ const ids=new Map(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
+ const names=new Set(draft.objects.map(o=>o.name.toLocaleLowerCase()));
+ let renamed=0;
+ const imported=source.map(o=>{
+  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!o.id||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
+  let id;do{id=newId()}while(usedIds.has(id));usedIds.add(id);ids.set(o.id,id);
+  let name=o.name;
+  if(names.has(name.toLocaleLowerCase())){
+   let n=1;
+   do{
+    const suffix=` (importado ${n++})`,base=Array.from(o.name);
+    while(new TextEncoder().encode(base.join('')+suffix).length>80)base.pop();
+    name=base.join('')+suffix;
+   }while(names.has(name.toLocaleLowerCase()));
+   renamed++;
+  }
+  names.add(name.toLocaleLowerCase());
+  return {...structuredClone(o),id,name};
+ });
+ for(const o of imported)if(o.members)o.members=o.members.map(id=>{
+  if(!ids.has(id))throw Error('Falta un miembro de un grupo en el archivo. Exporta también todos sus miembros.');
+  return ids.get(id);
+ });
+ const policy=structuredClone(draft);policy.objects.push(...imported);
+ return {policy,count:imported.length,renamed};
+}
+function importObjects(){
+ if(!edit())return;
+ jsonImport('Importar Objetos',`<p>Selecciona una exportación de objetos, una política o una copia de estado JSON de RunFW (se usa la política guardada o, si no existe, la activa). Solo se leerán sus objetos.</p><p>Se añadirán al borrador conservando los grupos. Los nombres repetidos recibirán un sufijo. Las reglas se conservarán.</p>`,prepareObjectImport,'objetos');
+}
+function jsonImport(title,description,prepare,noun){
+ let data;
+ modal(title,`${description}${input('file','Archivo JSON','','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p>`,'Importar',async()=>{
+  if(!edit())throw Error('La política ya no se puede editar.');
+  if(!data)throw Error('Selecciona un archivo JSON válido.');
+  const {policy,count,renamed}=prepare(data);
+  await api('preview',{policy});
+  if(!edit())throw Error('La política ya no se puede editar.');
+  draft=policy;changed();
+  dlg.close();notice(`${count} ${noun} en el borrador${renamed?` (${renamed} renombrados)`:''}. Pulsa «Guardar política» para conservarlos.`);
+ });
+ const fileInput=dlg.querySelector('[name=file]'),submit=dlg.querySelector('button.primary');
+ submit.disabled=true;
+ fileInput.onchange=async()=>{
+  data=undefined;submit.disabled=true;$('#problem').textContent='';$('#objectImportSummary').textContent='';
+  const file=fileInput.files[0];if(!file)return;
+  try{
+   if(file.size>5*1024*1024)throw Error('El archivo supera el límite de 5 MB.');
+   let parsed;try{parsed=JSON.parse(await file.text())}catch{throw Error('No se pudo leer el archivo JSON.');}
+   if(fileInput.files[0]!==file||!fileInput.isConnected)return;
+   const {count,renamed}=prepare(parsed);data=parsed;
+   $('#objectImportSummary').textContent=`${count} ${noun} para importar${renamed?`; ${renamed} nombres repetidos se renombrarán`:''}.`;
+   submit.disabled=false;
+  }catch(error){if(fileInput.files[0]===file&&fileInput.isConnected)notice(error.message)}
+ };
 }
 
 function modal(title,body,save,submit,extraAction=''){
@@ -1046,6 +1174,15 @@ async function action(op,arg){
   });return
  }
  if(op==='explorer'){explorer=!explorer;policy();return}
+ if(op==='importObjects'){importObjects();return}
+ if(op==='importPolicies'){importPolicies();return}
+ if(op==='exportPolicies'){
+  const data=policyExport(tab);if(data.rules.length)downloadJson(data,tab==='nat'?'nat':'access-control');return;
+ }
+ if(op==='exportObjects'){
+  if(!draft.objects.length)return;
+  downloadJson(objectExport(),'objetos');return;
+ }
  if(op==='object'){editObject(i);return}
  if(op==='rule'){editRule(i);return}
  if(op==='uses'){
