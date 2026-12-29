@@ -69,6 +69,12 @@ let user,state,draft,page='dashboard',tab='filter',explorer=false,sidebarCollaps
 let externalRequest,externalError='';
 let dashboardRequest,dashboardData,dashboardError;
 const collapsedChains={filter:new Set(),nat:new Set()};
+const collapsedPolicyGroups=new Set();
+const policyGroups=scope=>Array.isArray(user?.preferences?.policyGroups?.[scope])?user.preferences.policyGroups[scope].filter(group=>group&&/^[0-9a-f]{32}$/.test(group.id)&&typeof group.name==='string'&&typeof group.hook==='string'&&Array.isArray(group.ruleIds)):[];
+function savePolicyGroups(scope,groups){
+ user.preferences={...user.preferences,policyGroups:{...user.preferences.policyGroups,[scope]:groups.filter(group=>group.ruleIds.length)}};
+ savePreferences();policy();
+}
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(t("No se guardaron las preferencias: {0}",e.message))),250)}
 document.documentElement.classList.toggle('dark',localStorage.runfwTheme==='dark'||(!localStorage.runfwTheme&&matchMedia('(prefers-color-scheme: dark)').matches));
@@ -257,17 +263,24 @@ function policy(){
   if(!unsupported.has(entry.filterHook))unsupported.set(entry.filterHook,[]);
   unsupported.get(entry.filterHook).push(entry);
  }
+ const groups=policyGroups(tab).filter(group=>hooks.includes(group.hook));
+ const groupsByRule=new Map(groups.flatMap(group=>(group.ruleIds||[]).map(id=>[id,group])));
  const rows=hooks.map(h=>{
   const rules=list.filter(r=>r.chain===h);
   const native=unsupported.get(h)||[];
   const count=rules.length+native.length;
   const collapsed=collapsedChains[tab].has(h);
-  return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}" title="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${t(chainInfo[h])}</small></button></td></tr>`+rules.map((r,n)=>`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${collapsed?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?" "+t("· Off"):''}${r.origin?`<small class="rule-origin">${r.origin==='template'?t("Plantilla"):esc(sources.get(r.id)||t("De nftables"))}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>${t("TCP flags:")} ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up',t("Subir"),!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down',t("Bajar"),!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?t("Ver regla"):t("Editar regla"))}${mini('deleteRule:'+r.i,'trash',t("Eliminar"),!edit()||managedWebRule(r))}</td></tr>`).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">${t("Encontrada existente")}</small></td><td>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}${mini('removeNative:'+index,'trash',t("Quitar del borrador"),!edit())}</td></tr>`).join('');
+  let previousGroup='';
+  return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}" title="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${t(chainInfo[h])}</small></button></td></tr>`+rules.map((r,n)=>{
+   const group=groupsByRule.get(r.id)?.hook===h?groupsByRule.get(r.id):null;
+   const groupHeader=group&&previousGroup!==group.id?`<tr class="policy-group" data-chain="${h}" data-group-header="${group.id}" ${collapsed?'hidden':''}><td colspan="11"><button type="button" class="policy-group-toggle" data-op="groupToggle:${group.id}" aria-expanded="${!collapsedPolicyGroups.has(group.id)}" aria-label="${esc((collapsedPolicyGroups.has(group.id)?t('Desplegar'):t('Contraer'))+' '+group.name)}">${icon(collapsedPolicyGroups.has(group.id)?'down':'up')}<span>${esc(group.name)}</span><small>${(group.ruleIds||[]).filter(id=>rules.some(rule=>rule.id===id)).length}</small></button><span class="policy-group-actions">${mini('groupEdit:'+group.id,'edit',t('Renombrar grupo'))}${mini('groupRemove:'+group.id,'trash',t('Eliminar grupo'))}</span></td></tr>`:'';
+   previousGroup=group?.id||'';
+   return groupHeader+`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${group?`data-group="${group.id}"`:''} ${collapsed||group&&collapsedPolicyGroups.has(group.id)?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?" "+t("· Off"):''}${r.origin?`<small class="rule-origin">${r.origin==='template'?t("Plantilla"):esc(sources.get(r.id)||t("De nftables"))}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>${t("TCP flags:")} ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up',t("Subir"),!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down',t("Bajar"),!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?t("Ver regla"):t("Editar regla"))}${mini('deleteRule:'+r.i,'trash',t("Eliminar"),!edit()||managedWebRule(r))}</td></tr>`}).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">${t("Encontrada existente")}</small></td><td>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}${mini('removeNative:'+index,'trash',t("Quitar del borrador"),!edit())}</td></tr>`).join('');
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  ${tabs}
- <div class="row bar"><div class="actions">${search('rules',t("Buscar reglas…"))}${button('rule',t("Añadir regla"),'plus','primary',!edit())}${button('resetView',t("Restablecer vista"),'refresh')}${button('importPolicies',t("Importar Políticas"),'down','',!edit())}${button('exportPolicies',t("Exportar Políticas"),'up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel',t("Explorer"))}</div></div>
+ <div class="row bar"><div class="actions">${search('rules',t("Buscar reglas…"))}${button('rule',t("Añadir regla"),'plus','primary',!edit())}${button('groupCreate',t("Nuevo grupo"),'plus','',!list.length)}${button('groupAssign',t("Agrupar regla"),'objects','',!list.some(r=>r.id===selected))}${button('resetView',t("Restablecer vista"),'refresh')}${button('importPolicies',t("Importar Políticas"),'down','',!edit())}${button('exportPolicies',t("Exportar Políticas"),'up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel',t("Explorer"))}</div></div>
  ${table(['Nº',t("Nombre"),t("Comentario"),t("Aciertos"),t("Origen"),t("Destino"),t("Servicio"),t("Estado"),t("Acción"),t("Log"),''],rows,'rules')}
  ${rows?'':empty(t("Sin reglas en esta vista"),t("Añade la primera regla de la política."))}
  <div class="bar muted">${t("Default Rule")} · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -1329,6 +1342,45 @@ async function loadPage(id){
 }
 async function action(op,arg){
  const i=arg===undefined?undefined:Number(arg);
+ if(op==='groupToggle'){
+  if(collapsedPolicyGroups.has(arg))collapsedPolicyGroups.delete(arg);else collapsedPolicyGroups.add(arg);
+  policy();return;
+ }
+ if(op==='groupCreate'){
+  if(!['filter','nat'].includes(tab))return;
+  const rules=draft.rules.filter(rule=>isNatRule(rule)===(tab==='nat'));
+  if(!rules.length)return;
+  modal(t('Nuevo grupo'),input('name',t('Nombre'),'','text','required maxlength="60"')+select('rule',t('Primera regla'),rules.map(rule=>[rule.id,rule.name]),rules.some(rule=>rule.id===selected)?selected:rules[0].id),t('Crear'),({name,rule})=>{
+   const chosen=rules.find(item=>item.id===rule),groups=policyGroups(tab).map(group=>({...group,ruleIds:[...(group.ruleIds||[])]}));
+   if(!chosen||!name.trim()||groups.length>=40)throw Error(t('No se pudo crear el grupo.'));
+   for(const group of groups)group.ruleIds=group.ruleIds.filter(id=>id!==rule);
+   groups.push({id:newId(),name:name.trim(),hook:chosen.chain,ruleIds:[rule]});
+   savePolicyGroups(tab,groups);
+  });return;
+ }
+ if(op==='groupAssign'){
+  const rule=draft.rules.find(item=>item.id===selected&&isNatRule(item)===(tab==='nat'));
+  if(!rule)return;
+  const groups=policyGroups(tab),current=groups.find(group=>group.ruleIds?.includes(rule.id));
+  modal(t('Agrupar regla'),`<p>${esc(rule.name)}</p>`+select('group',t('Grupo'),[['',t('Sin grupo')],...groups.filter(group=>group.hook===rule.chain).map(group=>[group.id,group.name])],current?.id||''),t('Guardar'),({group})=>{
+   const updated=groups.map(item=>({...item,ruleIds:(item.ruleIds||[]).filter(id=>id!==rule.id)}));
+   const target=updated.find(item=>item.id===group&&item.hook===rule.chain);
+   if(group&&!target)throw Error(t('Grupo no disponible.'));
+   if(target)target.ruleIds.push(rule.id);
+   savePolicyGroups(tab,updated);
+  });return;
+ }
+ if(op==='groupEdit'||op==='groupRemove'){
+  const groups=policyGroups(tab),group=groups.find(item=>item.id===arg);
+  if(!group)return;
+  if(op==='groupRemove'){
+   if(confirm(t('¿Eliminar el grupo «{0}» de tu vista?',group.name)))savePolicyGroups(tab,groups.filter(item=>item.id!==arg));
+  }else modal(t('Renombrar grupo'),input('name',t('Nombre'),group.name,'text','required maxlength="60"'),t('Guardar'),({name})=>{
+   if(!name.trim())throw Error(t('Escribe un nombre para el grupo.'));
+   savePolicyGroups(tab,groups.map(item=>item.id===arg?{...item,name:name.trim()}:item));
+  });
+  return;
+ }
  if(op==='chain'){
   if(!collapsedChains[tab]?.has(arg))collapsedChains[tab]?.add(arg);
   else collapsedChains[tab].delete(arg);
@@ -1350,7 +1402,8 @@ async function action(op,arg){
  }
  if(op==='resetView'){
   user.preferences={...(user.preferences||{})};
-  delete user.preferences.columnOrder;delete user.preferences.eventsColumnOrder;delete user.preferences.columnWidths;delete user.preferences.theme;
+  delete user.preferences.columnOrder;delete user.preferences.eventsColumnOrder;delete user.preferences.columnWidths;delete user.preferences.theme;delete user.preferences.policyGroups;
+  collapsedPolicyGroups.clear();
   try{localStorage.removeItem('runfwPolicyColumnOrder');localStorage.removeItem('runfwEventsColumnOrder');for(const key of Object.keys(localStorage))if(key.startsWith('runfwTableWidths:'))localStorage.removeItem(key);localStorage.removeItem('runfwTheme')}catch{}
   document.documentElement.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
   savePreferences();policy();return
@@ -1626,7 +1679,8 @@ function filterTableRows(id,query){
  const list=document.getElementById(id);if(!list)return;
  for(const el of list.children){
   if(el.classList.contains('group'))continue;
-  el.hidden=(id==='rules'&&collapsedChains[tab]?.has(el.dataset.chain))||!el.textContent.toLowerCase().includes(query.toLowerCase());
+  if(el.classList.contains('policy-group')){el.hidden=collapsedChains[tab]?.has(el.dataset.chain)||false;continue}
+  el.hidden=(id==='rules'&&(collapsedChains[tab]?.has(el.dataset.chain)||collapsedPolicyGroups.has(el.dataset.group)))||!el.textContent.toLowerCase().includes(query.toLowerCase());
  }
 }
 document.addEventListener('input',e=>{

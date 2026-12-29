@@ -4,6 +4,16 @@ const languageNames=Object.freeze({es:'Español',en:'English',fr:'Français',de:
 
 // Each entry supplies the English, French and German versions of a Spanish message.
 const translations={
+ "Nuevo grupo":["New group","Nouveau groupe","Neue Gruppe"],
+ "Agrupar regla":["Group rule","Grouper la règle","Regel gruppieren"],
+ "Primera regla":["First rule","Première règle","Erste Regel"],
+ "Sin grupo":["No group","Sans groupe","Keine Gruppe"],
+ "Renombrar grupo":["Rename group","Renommer le groupe","Gruppe umbenennen"],
+ "Eliminar grupo":["Delete group","Supprimer le groupe","Gruppe löschen"],
+ "¿Eliminar el grupo «{0}» de tu vista?":["Delete group “{0}” from your view?","Supprimer le groupe « {0} » de votre vue ?","Gruppe „{0}“ aus deiner Ansicht löschen?"],
+ "No se pudo crear el grupo.":["Could not create the group.","Impossible de créer le groupe.","Gruppe konnte nicht erstellt werden."],
+ "Grupo no disponible.":["Group unavailable.","Groupe indisponible.","Gruppe nicht verfügbar."],
+ "Escribe un nombre para el grupo.":["Enter a group name.","Saisissez un nom de groupe.","Gib einen Gruppennamen ein."],
  "Periodo":["Period","Période","Zeitraum"],
  "Access Control por aciertos":["Access Control by hits","Contrôle d’accès par correspondances","Zugriffskontrolle nach Treffern"],
  "NAT por aciertos":["NAT by hits","NAT par correspondances","NAT nach Treffern"],
