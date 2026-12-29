@@ -72,8 +72,28 @@ const collapsedChains={filter:new Set(),nat:new Set()};
 const collapsedPolicyGroups=new Set();
 const policyGroups=scope=>Array.isArray(user?.preferences?.policyGroups?.[scope])?user.preferences.policyGroups[scope].filter(group=>group&&/^[0-9a-f]{32}$/.test(group.id)&&typeof group.name==='string'&&typeof group.hook==='string'&&Array.isArray(group.ruleIds)):[];
 function savePolicyGroups(scope,groups){
- user.preferences={...user.preferences,policyGroups:{...user.preferences.policyGroups,[scope]:groups.filter(group=>group.ruleIds.length)}};
+ user.preferences={...user.preferences,policyGroups:{...user.preferences.policyGroups,[scope]:groups}};
  savePreferences();policy();
+}
+function policyGroupHeader(group,hook,count,collapsed){
+ return `<tr class="policy-group" data-chain="${hook}" data-group-header="${group.id}" ${collapsed?'hidden':''}><td colspan="11"><button type="button" class="policy-group-toggle" data-op="groupToggle:${group.id}" aria-expanded="${!collapsedPolicyGroups.has(group.id)}" aria-label="${esc((collapsedPolicyGroups.has(group.id)?t('Desplegar'):t('Contraer'))+' '+group.name)}">${icon(collapsedPolicyGroups.has(group.id)?'down':'up')}<span>${esc(group.name)}</span><small>${count}</small></button><span class="policy-group-actions">${mini('groupEdit:'+group.id,'edit',t('Editar grupo'))}${mini('groupRemove:'+group.id,'trash',t('Eliminar grupo'))}</span></td></tr>`;
+}
+function policyChoices(rules,checked=[]){
+ return `<div class="policy-choices"><label>${t('Políticas')}</label><input type="search" data-policy-search placeholder="${esc(t('Buscar políticas…'))}" aria-label="${esc(t('Buscar políticas…'))}"><small data-policy-status role="status"></small><div class="group-members">${rules.map(rule=>`<label class="flex" data-policy-hook="${esc(rule.chain)}"><input type="checkbox" name="policy" value="${esc(rule.id)}" ${checked.includes(rule.id)?'checked':''}><span>${esc(rule.name)}<small>${esc(rule.chain.toUpperCase())}</small></span></label>`).join('')}</div></div>`;
+}
+function bindPolicyChoices(hook){
+ const input=dlg.querySelector('[data-policy-search]'),status=dlg.querySelector('[data-policy-status]');
+ const update=()=>{
+  const query=input.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+  let visible=0;
+  for(const row of dlg.querySelectorAll('[data-policy-hook]')){
+   row.hidden=row.dataset.policyHook!==hook()||!row.textContent.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(query);
+   if(!row.hidden)visible++;
+  }
+  status.textContent=visible?'':t('Sin coincidencias.');
+ };
+ input.addEventListener('input',update);update();
+ return update;
 }
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(t("No se guardaron las preferencias: {0}",e.message))),250)}
@@ -273,14 +293,14 @@ function policy(){
   let previousGroup='';
   return `<tr class="group" data-chain="${h}"><td colspan="11"><button type="button" class="chain-toggle" data-op="chain:${h}" aria-expanded="${!collapsed}" aria-label="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}" title="${collapsed?t("Desplegar"):t("Contraer")} ${h.toUpperCase()}">${icon(collapsed?'down':'up')}<span class="chain-name">${h.toUpperCase()} · ${count}</span><small>${t(chainInfo[h])}</small></button></td></tr>`+rules.map((r,n)=>{
    const group=groupsByRule.get(r.id)?.hook===h?groupsByRule.get(r.id):null;
-   const groupHeader=group&&previousGroup!==group.id?`<tr class="policy-group" data-chain="${h}" data-group-header="${group.id}" ${collapsed?'hidden':''}><td colspan="11"><button type="button" class="policy-group-toggle" data-op="groupToggle:${group.id}" aria-expanded="${!collapsedPolicyGroups.has(group.id)}" aria-label="${esc((collapsedPolicyGroups.has(group.id)?t('Desplegar'):t('Contraer'))+' '+group.name)}">${icon(collapsedPolicyGroups.has(group.id)?'down':'up')}<span>${esc(group.name)}</span><small>${(group.ruleIds||[]).filter(id=>rules.some(rule=>rule.id===id)).length}</small></button><span class="policy-group-actions">${mini('groupEdit:'+group.id,'edit',t('Renombrar grupo'))}${mini('groupRemove:'+group.id,'trash',t('Eliminar grupo'))}</span></td></tr>`:'';
+   const groupHeader=group&&previousGroup!==group.id?policyGroupHeader(group,h,(group.ruleIds||[]).filter(id=>rules.some(rule=>rule.id===id)).length,collapsed):'';
    previousGroup=group?.id||'';
-   return groupHeader+`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${group?`data-group="${group.id}"`:''} ${collapsed||group&&collapsedPolicyGroups.has(group.id)?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?" "+t("· Off"):''}${r.origin?`<small class="rule-origin">${r.origin==='template'?t("Plantilla"):esc(sources.get(r.id)||t("De nftables"))}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>${t("TCP flags:")} ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up',t("Subir"),!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down',t("Bajar"),!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?t("Ver regla"):t("Editar regla"))}${mini('deleteRule:'+r.i,'trash',t("Eliminar"),!edit()||managedWebRule(r))}</td></tr>`}).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">${t("Encontrada existente")}</small></td><td>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}${mini('removeNative:'+index,'trash',t("Quitar del borrador"),!edit())}</td></tr>`).join('');
+   return groupHeader+`<tr class="${r.enabled?'':'off'} ${selected===r.id?'selected':''} ${edit()?'draggable':''} ${r.origin?'origin-'+r.origin:''}" data-row="${r.i}" data-chain="${r.chain}" ${group?`data-group="${group.id}"`:''} ${collapsed||group&&collapsedPolicyGroups.has(group.id)?'hidden':''} ${edit()?'draggable="true"':''}><td data-col="0">${n+1}</td><td data-col="1"><strong>${esc(r.name)}</strong>${!r.enabled?" "+t("· Off"):''}${r.origin?`<small class="rule-origin">${r.origin==='template'?t("Plantilla"):esc(sources.get(r.id)||t("De nftables"))}</small>`:''}</td><td data-col="2" class="rule-comment">${esc(r.comment||'—')}</td><td data-col="3">${r.counter===false?'—':state?.counters?.['runfw-'+r.id]??'—'}</td><td data-col="4">${r.negate?.includes('saddr')?'≠ ':''}${esc(matchText(r.src))}</td><td data-col="5">${r.negate?.includes('daddr')?'≠ ':''}${esc(matchText(r.dst))}</td><td data-col="6">${r.negate?.includes('dport')?'≠ ':''}${esc(matchText(r.service))}${r.tcp_flags?.length?`<small>${t("TCP flags:")} ${esc(r.tcp_flags.join(', ').toUpperCase())}</small>`:''}</td><td data-col="7">${esc(r.ct||'Any')}</td><td data-col="8"><span class="pill ${r.action==='accept'?'green':r.action==='drop'||r.action==='reject'?'red':''}">${esc(r.action)}</span></td><td data-col="9">${r.log?'✓':'—'}</td><td data-col="10">${mini('up:'+r.i,'up',t("Subir"),!edit()||n===0||managedWebRule(rules[n-1]))}${mini('down:'+r.i,'down',t("Bajar"),!edit()||n===rules.length-1||managedWebRule(r))}${mini('rule:'+r.i,managedWebRule(r)?'policy':'edit',managedWebRule(r)?t("Ver regla"):t("Editar regla"))}${mini('deleteRule:'+r.i,'trash',t("Eliminar"),!edit()||managedWebRule(r))}</td></tr>`}).join('')+groups.filter(group=>group.hook===h&&!group.ruleIds.some(id=>rules.some(rule=>rule.id===id))).map(group=>policyGroupHeader(group,h,0,collapsed)).join('')+native.map(({rule,index},order)=>`<tr class="origin-external" data-chain="${h}" ${collapsed?'hidden':''}><td>${rules.length+order+1}</td><td colspan="9"><strong>${esc(rule.comment||nativeExpressions(rule))}</strong><small class="rule-origin">${t("Encontrada existente")}</small></td><td>${mini('nativeRule:'+index,'policy',t("Ver regla de nftables"))}${mini('removeNative:'+index,'trash',t("Quitar del borrador"),!edit())}</td></tr>`).join('');
  }).join('');
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  ${tabs}
- <div class="row bar"><div class="actions">${search('rules',t("Buscar reglas…"))}${button('rule',t("Añadir regla"),'plus','primary',!edit())}${button('groupCreate',t("Nuevo grupo"),'plus','',!list.length)}${button('groupAssign',t("Agrupar regla"),'objects','',!list.some(r=>r.id===selected))}${button('resetView',t("Restablecer vista"),'refresh')}${button('importPolicies',t("Importar Políticas"),'down','',!edit())}${button('exportPolicies',t("Exportar Políticas"),'up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel',t("Explorer"))}</div></div>
+ <div class="row bar"><div class="actions">${search('rules',t("Buscar reglas…"))}${button('rule',t("Añadir regla"),'plus','primary',!edit())}${button('groupCreate',t("Nuevo grupo"),'plus')}${button('groupAssign',t("Agrupar regla"),'objects','',!list.some(r=>r.id===selected))}${button('resetView',t("Restablecer vista"),'refresh')}${button('importPolicies',t("Importar Políticas"),'down','',!edit())}${button('exportPolicies',t("Exportar Políticas"),'up','',!list.some(r=>!managedWebRule(r))&&!policyGroups(tab).length)}</div><div class="flex">${mini('explorer','panel',t("Explorer"))}</div></div>
  ${table(['Nº',t("Nombre"),t("Comentario"),t("Aciertos"),t("Origen"),t("Destino"),t("Servicio"),t("Estado"),t("Acción"),t("Log"),''],rows,'rules')}
  ${rows?'':empty(t("Sin reglas en esta vista"),t("Añade la primera regla de la política."))}
  <div class="bar muted">${t("Default Rule")} · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -363,14 +383,17 @@ function policyExport(scope){
   if(!object)throw Error(t("La regla hace referencia a un objeto que no existe."));
   return value;
  }));
- return {format:'runfw-policies',version:2,scope,rules};
+ const ruleIds=new Set(rules.map(rule=>rule.id));
+ const groups=policyGroups(scope).map(group=>({...group,ruleIds:group.ruleIds.filter(id=>ruleIds.has(id))}));
+ return {format:'runfw-policies',version:3,scope,rules,groups};
 }
 function preparePolicyImport(data,scope){
  if(!['filter','nat'].includes(scope))throw Error(t("Selecciona Access Control o NAT."));
- if(data?.format!==undefined&&(data.format!=='runfw-policies'||![1,2].includes(data.version)||data.scope!==scope))throw Error(t("El archivo no corresponde a {0}. Cada panel importa solo sus políticas.",policyScope(scope)));
+ if(data?.format!==undefined&&(data.format!=='runfw-policies'||![1,2,3].includes(data.version)||data.scope!==scope))throw Error(t("El archivo no corresponde a {0}. Cada panel importa solo sus políticas.",policyScope(scope)));
  const source=Array.isArray(data)?{rules:data}:data?.rules?data:data?.staged??data?.active;
  if(!Array.isArray(source?.rules))throw Error(t("El archivo no contiene políticas de RunFW."));
  const ids=new Set(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
+ const importedIds=new Map();
  const rules=source.rules.filter(r=>{
   if(!r||typeof r!=='object'||Array.isArray(r)||typeof r.id!=='string'||!r.id||ids.has(r.id)||typeof r.chain!=='string'||typeof r.action!=='string')throw Error(t("Archivo de políticas inválido: revisa las reglas y sus identificadores."));
   ids.add(r.id);
@@ -383,7 +406,7 @@ function preparePolicyImport(data,scope){
     if(!draft.objects.some(o=>o.id===value))throw Error(t("Falta el objeto con ID «{0}». Impórtalo primero desde Objetos.",value));
     return value;
    }else if(value&&typeof value==='object'&&Object.hasOwn(value,'object')){
-    if(data?.version===2)throw Error(t("Las políticas de versión 2 deben referenciar objetos por ID."));
+    if(data?.version>=2)throw Error(t("Las políticas de versión 2 deben referenciar objetos por ID."));
     if(Object.keys(value).length!==1||typeof value.object!=='string')throw Error(t("Referencia de objeto inválida."));
     name=value.object;
    }else return value;
@@ -391,22 +414,36 @@ function preparePolicyImport(data,scope){
    if(!object)throw Error(t("Falta el objeto «{0}». Impórtalo primero desde Objetos. No se han importado políticas.",name));
    return object.id;
   });
-  do{copy.id=newId()}while(usedIds.has(copy.id));usedIds.add(copy.id);
+  do{copy.id=newId()}while(usedIds.has(copy.id));usedIds.add(copy.id);importedIds.set(rule.id,copy.id);
   return copy;
  });
- if(!rules.length)throw Error(t("El archivo no contiene reglas para {0}.",policyScope(scope)));
+ let groups=[];
+ if(data?.version===3){
+  if(!Array.isArray(data.groups)||data.groups.length>40||policyGroups(scope).length+data.groups.length>40)throw Error(t('Grupos de políticas inválidos.'));
+  const hooks=Object.keys(scope==='nat'?natActions:chainInfo),assigned=new Set();
+  groups=data.groups.map(group=>{
+   if(!group||typeof group.name!=='string'||!group.name.trim()||group.name.length>60||!hooks.includes(group.hook)||!Array.isArray(group.ruleIds))throw Error(t('Grupos de políticas inválidos.'));
+   const ruleIds=group.ruleIds.map(id=>{
+    const mapped=importedIds.get(id),rule=rules.find(item=>item.id===mapped);
+    if(!rule||rule.chain!==group.hook||assigned.has(id))throw Error(t('Grupos de políticas inválidos.'));
+    assigned.add(id);return mapped;
+   });
+   return {id:newId(),name:group.name.trim(),hook:group.hook,ruleIds};
+  });
+ }
+ if(!rules.length&&!groups.length)throw Error(t("El archivo no contiene reglas para {0}.",policyScope(scope)));
  if(draft.rules.length+rules.length>1000)throw Error(t("Máximo 1000 reglas en total."));
  const policy=structuredClone(draft);
  for(const rule of rules){
   const end=scope==='filter'?policy.rules.findIndex(r=>r.chain===rule.chain&&['default-input-drop','output-default-allow'].includes(r.id)):-1;
   policy.rules.splice(end===-1?policy.rules.length:end,0,rule);
  }
- return {policy,count:rules.length};
+ return {policy,count:rules.length,groups,groupScope:scope};
 }
 function importPolicies(){
  if(!edit()||!['filter','nat'].includes(tab))return;
  const scope=tab;
- jsonImport(`${t("Importar Políticas")} · ${policyScope(scope)}`,`<p>${t("Se añadirán únicamente las reglas de {0} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.",policyScope(scope))}</p><p>${t("Los objetos referenciados deben existir con la misma ID: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.")}</p>`,data=>preparePolicyImport(data,scope),'reglas');
+ jsonImport(`${t("Importar Políticas")} · ${policyScope(scope)}`,`<p>${t("Se añadirán únicamente las reglas de {0} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.",policyScope(scope))} ${t('Los grupos del archivo se añadirán a tu vista personal.')}</p><p>${t("Los objetos referenciados deben existir con la misma ID: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.")}</p>`,data=>preparePolicyImport(data,scope),'reglas');
 }
 function readObjectImport(data){
  if(data?.format!==undefined&&(data.format!=='runfw-objects'||data.version!==1))throw Error(t("Formato o versión de objetos no compatible."));
@@ -511,7 +548,7 @@ function jsonImport(title,description,prepare,noun,review={}){
  modal(title,`${description}${input('file',t("Archivo JSON"),'','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p><div id="objectImportReview" class="stack"></div>`,t("Importar"),async()=>{
   if(!edit())throw Error(t("La política ya no se puede editar."));
   if(!data)throw Error(t("Selecciona un archivo JSON válido."));
-  const {policy,count,conflicts}=prepare(data);
+  const {policy,count,conflicts,groups,groupScope}=prepare(data);
   if(conflicts?.length)throw Error(t("Resuelve los conflictos antes de importar."));
   const baseline=JSON.stringify(draft),form=dlg.querySelector('form');
   const controls=[...form.querySelectorAll('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')];
@@ -521,7 +558,8 @@ function jsonImport(title,description,prepare,noun,review={}){
   if(!edit())throw Error(t("La política ya no se puede editar."));
   if(JSON.stringify(draft)!==baseline)throw Error(t("El borrador ha cambiado durante la validación. Revisa la importación de nuevo."));
   draft=policy;changed();
-  dlg.close();notice(t(noun==='reglas'?"Reglas importadas: {0}. Pulsa «Guardar política» para conservar los cambios.":"Objetos importados: {0}. Pulsa «Guardar política» para conservar los cambios.",count));
+  if(groups?.length)savePolicyGroups(groupScope,[...policyGroups(groupScope),...groups]);
+  dlg.close();notice(groups?.length&&!count?t('Grupos importados: {0}.',groups.length):t(noun==='reglas'?"Reglas importadas: {0}. Pulsa «Guardar política» para conservar los cambios.":"Objetos importados: {0}. Pulsa «Guardar política» para conservar los cambios.",count));
  });
  const fileInput=dlg.querySelector('[name=file]'),submit=dlg.querySelector('button.primary');
  submit.disabled=true;
@@ -705,6 +743,7 @@ function editRule(i){
  const actionsForChain=natEditor?chain=>natActions[chain]:filterActions;
  const editorActions=actionsForChain(item.chain);
  const editable=edit()&&!managedWebRule(item);
+ const existingGroup=policyGroups(tab).find(group=>group.hook===item.chain&&group.ruleIds.includes(item.id));
  if(i===undefined&&!editable)return;
  const form=document.createElement('form');
  form.className='panel rule-editor';
@@ -717,6 +756,7 @@ function editRule(i){
   <div class="rule-grid">
    ${input('name',t("Nombre"),item.name,'text','required maxlength="80"')}
    <label>${t("Cadena")}<div class="ct-control chain-control"><select name="chain" class="chain-value" tabindex="-1" aria-hidden="true">${editorHooks.map(key=>`<option value="${key}" ${item.chain===key?'selected':''}>${key}</option>`).join('')}</select><button type="button" class="ct-toggle chain-toggle" aria-expanded="false"></button><div class="ct-menu chain-menu" hidden>${editorHooks.map(key=>[key,chainInfo[key]]).map(([key,description])=>`<button type="button" class="chain-option ct-option" data-chain="${key}"><span class="ct-option-name">${key}</span><small class="ct-option-description">${t(description)}</small></button>`).join('')}</div></div></label>
+   <div class="policy-group-field"><label id="rule-group-label">${t('Grupo')}</label><input type="hidden" name="viewGroup" value="${esc(existingGroup?.id||'')}"><button type="button" class="policy-group-trigger" aria-haspopup="listbox" aria-expanded="false">${esc(existingGroup?.name||t('Sin grupo'))}</button><div class="policy-group-menu" hidden><input type="search" data-rule-group-search placeholder="${esc(t('Buscar grupos…'))}" aria-label="${esc(t('Buscar grupos…'))}"><div class="policy-group-options" role="listbox" aria-labelledby="rule-group-label"></div></div></div>
    ${item.family?`<label>${t("Familia IP")}<input value="${item.family==='ip'?'IPv4':'IPv6'}" readonly></label>`:''}
    ${select('action',t("Acción"),editorActions,item.action??editorActions[0])}
    ${operandField('src',t("Origen"),item.src,editable)}
@@ -780,6 +820,27 @@ function editRule(i){
  renderInterfaces();
  refreshInterfaces();
  const {chain,action:act,target}=form.elements;
+ const groupValue=form.elements.viewGroup,groupField=form.querySelector('.policy-group-field');
+ const groupTrigger=groupField.querySelector('.policy-group-trigger'),groupMenu=groupField.querySelector('.policy-group-menu');
+ const groupSearch=groupField.querySelector('[data-rule-group-search]'),groupOptions=groupField.querySelector('.policy-group-options');
+ let selectedGroupId=existingGroup?.id||'';
+ function updateRuleGroups(){
+  const query=groupSearch.value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+  const available=policyGroups(tab).filter(group=>group.hook===chain.value);
+  if(!available.some(group=>group.id===selectedGroupId))selectedGroupId='';
+  const chosen=available.find(group=>group.id===selectedGroupId);
+  groupValue.value=selectedGroupId;
+  groupTrigger.textContent=chosen?.name||t('Sin grupo');
+  groupTrigger.setAttribute('aria-label',`${t('Grupo')}: ${groupTrigger.textContent}`);
+  groupOptions.innerHTML=`<button type="button" class="policy-group-option ${selectedGroupId?'':'selected'}" role="option" aria-selected="${!selectedGroupId}" data-view-group="">${t('Sin grupo')}</button>`+available.filter(group=>!query||group.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(query)).map(group=>`<button type="button" class="policy-group-option ${group.id===selectedGroupId?'selected':''}" role="option" aria-selected="${group.id===selectedGroupId}" data-view-group="${group.id}">${esc(group.name)}</button>`).join('');
+ }
+ function closeRuleGroup(){groupMenu.hidden=true;groupTrigger.setAttribute('aria-expanded','false')}
+ groupTrigger.onclick=()=>{groupMenu.hidden=!groupMenu.hidden;groupTrigger.setAttribute('aria-expanded',String(!groupMenu.hidden));if(!groupMenu.hidden){groupSearch.value='';updateRuleGroups();groupSearch.focus()}};
+ groupSearch.oninput=updateRuleGroups;
+ groupOptions.onclick=e=>{const option=e.target.closest('[data-view-group]');if(!option)return;selectedGroupId=option.dataset.viewGroup;updateRuleGroups();closeRuleGroup();groupTrigger.focus()};
+ const closeGroupOutside=e=>{if(!form.isConnected){document.removeEventListener('click',closeGroupOutside);return}if(!groupField.contains(e.target))closeRuleGroup()};
+ document.addEventListener('click',closeGroupOutside);
+ updateRuleGroups();
  const targetGroup=target.closest('[data-nat-target]');
  const targetKind=action=>action==='redirect'?'port':['dnat','snat'].includes(action)?'address':'';
  let previousTargetKind=targetKind(act.value);
@@ -836,6 +897,7 @@ function editRule(i){
   act.replaceChildren(...actions.map(action=>new Option(action,action)));
   act.value=actions.includes(current)?current:actions[0];
   updateAction();
+  updateRuleGroups();
  };
  act.onchange=updateAction;
  updateAction();
@@ -945,6 +1007,7 @@ function editRule(i){
   const snapshot=JSON.stringify(draft);
   try{
    const data=Object.fromEntries(new FormData(form));
+   const groupChoice=data.viewGroup;delete data.viewGroup;
    for(const key of ['input','output']){const value=data[key].trim();data[key]=['any','none'].includes(value.toLowerCase())?'':value;}
    data.ct=ctAny.checked||ctNone.checked?'':ctOptions.filter(option=>option.checked).map(option=>option.value).join(',');
    delete data.ctAny;delete data.ctNone;delete data.protocol;delete data.tcpFlag;
@@ -983,6 +1046,13 @@ function editRule(i){
    draft=copy;
    selected=item.id;
    tab=isNatRule(record)?'nat':'filter';
+   if((existingGroup?.id||'')!==groupChoice||existingGroup&&existingGroup.hook!==record.chain){
+    const viewGroups={...user.preferences.policyGroups};
+    for(const scope of ['filter','nat'])viewGroups[scope]=policyGroups(scope).map(group=>({...group,ruleIds:group.ruleIds.filter(id=>id!==item.id)}));
+    const targetViewGroup=viewGroups[tab].find(group=>group.id===groupChoice&&group.hook===record.chain);
+    if(targetViewGroup)targetViewGroup.ruleIds.push(item.id);
+    user.preferences={...user.preferences,policyGroups:viewGroups};savePreferences();
+   }
    changed();
    const index=draft.rules.findIndex(r=>r.id===item.id);
    $(`[data-op="rule:${index}"]`)?.focus();
@@ -996,7 +1066,8 @@ function editRule(i){
   finally{fields.disabled=false}
  };
  form.onkeydown=e=>{
-  if(e.key==='Enter'&&e.target.type==='search'&&e.target.closest('.object-picker'))e.preventDefault();
+  if(e.key==='Escape'&&!groupMenu.hidden){e.preventDefault();e.stopPropagation();closeRuleGroup();groupTrigger.focus();return}
+  if(e.key==='Enter'&&e.target.type==='search'&&e.target.closest('.object-picker,.policy-group-field'))e.preventDefault();
  };
 }
 function closeRule(){
@@ -1349,36 +1420,69 @@ async function action(op,arg){
  if(op==='groupCreate'){
   if(!['filter','nat'].includes(tab))return;
   const rules=draft.rules.filter(rule=>isNatRule(rule)===(tab==='nat'));
-  if(!rules.length)return;
-  modal(t('Nuevo grupo'),input('name',t('Nombre'),'','text','required maxlength="60"')+select('rule',t('Primera regla'),rules.map(rule=>[rule.id,rule.name]),rules.some(rule=>rule.id===selected)?selected:rules[0].id),t('Crear'),({name,rule})=>{
-   const chosen=rules.find(item=>item.id===rule),groups=policyGroups(tab).map(group=>({...group,ruleIds:[...(group.ruleIds||[])]}));
-   if(!chosen||!name.trim()||groups.length>=40)throw Error(t('No se pudo crear el grupo.'));
-   for(const group of groups)group.ruleIds=group.ruleIds.filter(id=>id!==rule);
-   groups.push({id:newId(),name:name.trim(),hook:chosen.chain,ruleIds:[rule]});
+  const hooks=Object.keys(tab==='nat'?natActions:chainInfo);
+  const initial=rules.find(rule=>rule.id===selected),initialHook=initial?.chain||hooks[0];
+  modal(t('Nuevo grupo'),input('name',t('Nombre'),'','text','required maxlength="60"')+select('hook',t('Cadena'),hooks,initialHook)+policyChoices(rules,initial?[initial.id]:[]),t('Crear'),({name,hook})=>{
+   const ids=[...dlg.querySelectorAll('input[name=policy]:checked')].map(input=>input.value).filter(id=>rules.some(rule=>rule.id===id&&rule.chain===hook));
+   const groups=policyGroups(tab).map(group=>({...group,ruleIds:[...group.ruleIds]}));
+   if(!name.trim()||!hooks.includes(hook)||groups.length>=40)throw Error(t('No se pudo crear el grupo.'));
+   for(const group of groups)group.ruleIds=group.ruleIds.filter(id=>!ids.includes(id));
+   groups.push({id:newId(),name:name.trim(),hook,ruleIds:ids});
    savePolicyGroups(tab,groups);
-  });return;
+  });
+  const hookSelect=dlg.querySelector('[name=hook]'),update=bindPolicyChoices(()=>hookSelect.value);
+  hookSelect.addEventListener('change',()=>{
+   dlg.querySelectorAll('[data-policy-hook] input:checked').forEach(input=>{if(input.closest('[data-policy-hook]').dataset.policyHook!==hookSelect.value)input.checked=false});
+   update();
+  });
+  return;
  }
  if(op==='groupAssign'){
   const rule=draft.rules.find(item=>item.id===selected&&isNatRule(item)===(tab==='nat'));
   if(!rule)return;
-  const groups=policyGroups(tab),current=groups.find(group=>group.ruleIds?.includes(rule.id));
-  modal(t('Agrupar regla'),`<p>${esc(rule.name)}</p>`+select('group',t('Grupo'),[['',t('Sin grupo')],...groups.filter(group=>group.hook===rule.chain).map(group=>[group.id,group.name])],current?.id||''),t('Guardar'),({group})=>{
-   const updated=groups.map(item=>({...item,ruleIds:(item.ruleIds||[]).filter(id=>id!==rule.id)}));
+  const rules=draft.rules.filter(item=>item.chain===rule.chain&&isNatRule(item)===(tab==='nat'));
+  const groups=policyGroups(tab),current=groups.find(group=>group.ruleIds.includes(rule.id));
+  const initial=current?.id||groups.find(group=>group.hook===rule.chain)?.id||'';
+  const selectedIds=[...(groups.find(group=>group.id===initial)?.ruleIds||[]),rule.id];
+  modal(t('Agrupar regla'),select('group',t('Grupo'),[['',t('Sin grupo')],...groups.filter(group=>group.hook===rule.chain).map(group=>[group.id,group.name])],initial)+policyChoices(rules,selectedIds),t('Guardar'),({group})=>{
+   const ids=[...dlg.querySelectorAll('input[name=policy]:checked')].map(input=>input.value);
+   if(!ids.length)throw Error(t('Selecciona al menos una política.'));
+   const updated=groups.map(item=>({...item,ruleIds:[...item.ruleIds]}));
    const target=updated.find(item=>item.id===group&&item.hook===rule.chain);
    if(group&&!target)throw Error(t('Grupo no disponible.'));
-   if(target)target.ruleIds.push(rule.id);
+   if(target)target.ruleIds=[];
+   for(const item of updated)item.ruleIds=item.ruleIds.filter(id=>!ids.includes(id));
+   if(target)target.ruleIds=ids;
    savePolicyGroups(tab,updated);
-  });return;
+  });
+  bindPolicyChoices(()=>rule.chain);
+  dlg.querySelector('[name=group]').addEventListener('change',event=>{
+   const ids=new Set([...(groups.find(group=>group.id===event.target.value)?.ruleIds||[]),rule.id]);
+   dlg.querySelectorAll('input[name=policy]').forEach(input=>input.checked=ids.has(input.value));
+  });
+  return;
  }
  if(op==='groupEdit'||op==='groupRemove'){
   const groups=policyGroups(tab),group=groups.find(item=>item.id===arg);
   if(!group)return;
   if(op==='groupRemove'){
    if(confirm(t('¿Eliminar el grupo «{0}» de tu vista?',group.name)))savePolicyGroups(tab,groups.filter(item=>item.id!==arg));
-  }else modal(t('Renombrar grupo'),input('name',t('Nombre'),group.name,'text','required maxlength="60"'),t('Guardar'),({name})=>{
-   if(!name.trim())throw Error(t('Escribe un nombre para el grupo.'));
-   savePolicyGroups(tab,groups.map(item=>item.id===arg?{...item,name:name.trim()}:item));
-  });
+  }else{
+   const hooks=Object.keys(tab==='nat'?natActions:chainInfo),rules=draft.rules.filter(rule=>isNatRule(rule)===(tab==='nat'));
+   modal(t('Editar grupo'),input('name',t('Nombre'),group.name,'text','required maxlength="60"')+select('hook',t('Cadena'),hooks,group.hook)+policyChoices(rules,group.ruleIds),t('Guardar'),({name,hook})=>{
+    if(!name.trim()||!hooks.includes(hook))throw Error(t('No se pudo crear el grupo.'));
+    const ids=[...dlg.querySelectorAll('input[name=policy]:checked')].map(input=>input.value).filter(id=>rules.some(rule=>rule.id===id&&rule.chain===hook));
+    const updated=groups.map(item=>({...item,ruleIds:item.ruleIds.filter(id=>!ids.includes(id))}));
+    const target=updated.find(item=>item.id===arg);
+    Object.assign(target,{name:name.trim(),hook,ruleIds:ids});
+    savePolicyGroups(tab,updated);
+   });
+   const hookSelect=dlg.querySelector('[name=hook]'),update=bindPolicyChoices(()=>hookSelect.value);
+   hookSelect.addEventListener('change',()=>{
+    dlg.querySelectorAll('[data-policy-hook] input:checked').forEach(input=>{if(input.closest('[data-policy-hook]').dataset.policyHook!==hookSelect.value)input.checked=false});
+    update();
+   });
+  }
   return;
  }
  if(op==='chain'){
@@ -1483,7 +1587,7 @@ async function action(op,arg){
  if(op==='importObjects'){importObjects();return}
  if(op==='importPolicies'){importPolicies();return}
  if(op==='exportPolicies'){
-  const data=policyExport(tab);if(data.rules.length)downloadJson(data,tab==='nat'?'nat':'access-control');return;
+  const data=policyExport(tab);if(data.rules.length||data.groups.length)downloadJson(data,tab==='nat'?'nat':'access-control');return;
  }
  if(op==='exportObjects'){
   if(!draft.objects.length)return;

@@ -224,7 +224,7 @@ impl Auth {
     }
 
     pub fn save_preferences(&self, name: &str, value: &Value) -> Result<()> {
-        ensure(value.is_object() && value.to_string().len() <= 16384, "Preferencias inválidas")?;
+        ensure(value.is_object() && value.to_string().len() <= 65536, "Preferencias inválidas")?;
         self.db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![format!("profile:{name}"), value.to_string()])?;
         Ok(())
     }

@@ -5,10 +5,17 @@ const languageNames=Object.freeze({es:'Español',en:'English',fr:'Français',de:
 // Each entry supplies the English, French and German versions of a Spanish message.
 const translations={
  "Nuevo grupo":["New group","Nouveau groupe","Neue Gruppe"],
+ "Buscar políticas…":["Search policies…","Rechercher des politiques…","Richtlinien suchen…"],
+ "Buscar grupos…":["Search groups…","Rechercher des groupes…","Gruppen suchen…"],
+ "Grupos de políticas inválidos.":["Invalid policy groups.","Groupes de politiques invalides.","Ungültige Richtliniengruppen."],
+ "Grupos importados: {0}.":["Groups imported: {0}.","Groupes importés : {0}.","Importierte Gruppen: {0}."],
+ "Los grupos del archivo se añadirán a tu vista personal.":["Groups in the file will be added to your personal view.","Les groupes du fichier seront ajoutés à votre vue personnelle.","Gruppen aus der Datei werden zu deiner persönlichen Ansicht hinzugefügt."],
+ "Selecciona al menos una política.":["Select at least one policy.","Sélectionnez au moins une politique.","Wähle mindestens eine Richtlinie aus."],
  "Agrupar regla":["Group rule","Grouper la règle","Regel gruppieren"],
  "Primera regla":["First rule","Première règle","Erste Regel"],
  "Sin grupo":["No group","Sans groupe","Keine Gruppe"],
  "Renombrar grupo":["Rename group","Renommer le groupe","Gruppe umbenennen"],
+ "Editar grupo":["Edit group","Modifier le groupe","Gruppe bearbeiten"],
  "Eliminar grupo":["Delete group","Supprimer le groupe","Gruppe löschen"],
  "¿Eliminar el grupo «{0}» de tu vista?":["Delete group “{0}” from your view?","Supprimer le groupe « {0} » de votre vue ?","Gruppe „{0}“ aus deiner Ansicht löschen?"],
  "No se pudo crear el grupo.":["Could not create the group.","Impossible de créer le groupe.","Gruppe konnte nicht erstellt werden."],
