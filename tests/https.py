@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
     proc = launch()
     try:
         assert call("me")["setup"]
+        assert call("me")["hostname"] == Path("/proc/sys/kernel/hostname").read_text().strip()
         call("state", 401)
         code = (base / "activation").read_text()
         credentials = dict(name="admin", password=password, repeat=password)

@@ -65,7 +65,7 @@ const table=(fields,rows,id='')=>{
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
-let user,state,draft,page='dashboard',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
+let user,state,draft,page='dashboard',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='',hostname=location.hostname;
 let externalRequest,externalError='';
 let dashboardRequest,dashboardData,dashboardError;
 const collapsedChains={filter:new Set(),nat:new Set()};
@@ -116,6 +116,7 @@ function gate(setup){
 async function start(){
  const me=await api('me');user=me.user;
  if(!user)return gate(me.setup);
+ hostname=me.hostname||location.hostname;
  setLocale(user.language);
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
@@ -212,7 +213,7 @@ function render(){
  const waiting=state?.pending;
  root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?t("Expandir barra lateral"):t("Reducir barra lateral"))}</div><small>${t("ADMINISTRACIÓN")}</small>${Object.entries(pages).filter(([id])=>!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,t(label),id,page===id?'active':'')).join('')}
  <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit',t("Cerrar sesión"))}</div></aside>
- <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh',t("Recargar"))}${theme()}</div></header>
+ <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh',t("Recargar"))}${theme()}</div></header>
  <div class="content">
  ${waiting?`<div class="banner row"><strong>${t("Política temporal hasta {0}. Confirma desde una conexión HTTPS nueva.",date(waiting.until))}</strong><div>${button('cancel',t("Revertir ahora"),'','',!canApply())}${button('confirm',t("Confirmar"),'','primary',!canApply())}</div></div>`:''}
  ${!state?`<div class="banner"><strong>${t("No hay conexión con el motor de RunFW.")}</strong> ${t("Comprueba que runfw-engine.service esté activo y que el socket de control exista y tenga permisos.")}${detail?`<p class="muted">${t("Detalle:")} ${esc(detail)}</p>`:''}</div>`:''}

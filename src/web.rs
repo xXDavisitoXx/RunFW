@@ -123,6 +123,13 @@ fn header_value<'a>(h: &'a HeaderMap, key: &str) -> &'a str {
     h.get(key).and_then(|v| v.to_str().ok()).unwrap_or_default()
 }
 
+fn system_hostname() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
 async fn api(
     State(app): State<Shared>,
     Extension(bound): Extension<Listen>,
@@ -183,7 +190,7 @@ async fn request(
         } else {
             Value::Null
         };
-        return Ok(Json(json!({"setup":a.setup,"user":profile})).into_response());
+        return Ok(Json(json!({"setup":a.setup,"user":profile,"hostname":system_hostname()})).into_response());
     }
     if matches!(op, "setup" | "login") {
         ensure(
