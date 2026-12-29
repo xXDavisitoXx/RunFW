@@ -381,13 +381,31 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(draft.objects[0].name==='Servidor','La exportación modifica el borrador');
  for(const source of [[group,host],{objects:[group,host],rules:[]},{staged:{objects:[group,host]},active:{objects:[]}},{staged:null,active:{objects:[group,host]}},{format:'runfw-objects',version:1,objects:[group,host]}]){
   const result=prepareObjectImport(source),added=result.policy.objects.slice(1);
-  assert(result.count===2&&result.renamed===1,'Conteo incorrecto de importación');
-  assert(added[0].members[0]===added[1].id&&added[1].id!=='host','Las referencias del grupo no se remapean');
-  assert(added[1].tags.join('|')===host.tags.join('|'),'La importación pierde las Tags');
-  assert(added[1].name==='Servidor (importado 1)'&&added[1].icon==='database'&&added[1].color==='orange','Se pierden nombres o apariencia');
+  assert(result.count===1&&result.reused===1&&!result.conflicts.length,'Conteo incorrecto de importación');
+  assert(added[0].id==='group'&&added[0].members[0]==='host','La importación no conserva las IDs');
+  assert(result.policy.objects[0].tags.join('|')===host.tags.join('|'),'La importación pierde las Tags');
+  assert(result.policy.objects[0].name==='Servidor'&&result.policy.objects[0].icon==='database'&&result.policy.objects[0].color==='orange','Se pierden nombres o apariencia');
   assert(result.policy.rules[0].src==='host'&&draft.objects.length===1,'La importación altera objetos o reglas existentes');
  }
- for(const source of [{objects:[group]},{objects:[host,host]},{format:'runfw-objects',version:2,objects:[host]},{objects:[]},{objects:[{...host,members:'host'}]},{objects:[{...host,tags:'oficina'}]},{objects:[{...host,tags:[42]}]}]){
+ // Resolución de conflictos sin mutar el borrador y conservando referencias.
+ const missingGroup=prepareObjectImport({objects:[{...group,members:['missing']}]});
+ assert(missingGroup.conflicts.length===1,'Un grupo incompleto no permite revisar sus miembros');
+ const originalDraft=JSON.stringify(draft);
+ const collision={objects:[{...host,value:'192.0.2.99'}]};
+ let review=objectImportReview(collision),result=prepareObjectImport(collision,review);
+ assert(result.conflicts.length===1&&JSON.stringify(draft)===originalDraft,'El conflicto sobrescribe el objeto existente');
+ review.entries[0].decision='replace';result=prepareObjectImport(collision,review);
+ assert(!result.conflicts.length&&result.policy.objects[0].id==='host'&&result.policy.objects[0].value==='192.0.2.99'&&result.policy.rules[0].src==='host','Sustituir rompe las referencias');
+ review.entries[0].decision='discard';review.existing[0].comment='Edición local';result=prepareObjectImport(collision,review);
+ assert(!result.conflicts.length&&result.discarded===1&&result.policy.objects[0].value===host.value&&result.policy.objects[0].comment==='Edición local','Descartar el nuevo pierde la edición del existente');
+ const homonym={objects:[{...host,id:'remote'}]};
+ review=objectImportReview(homonym);assert(prepareObjectImport(homonym,review).conflicts.length===1,'Un nombre repetido no se revisa');
+ review.existing[0].name='Servidor local';result=prepareObjectImport(homonym,review);
+ assert(!result.conflicts.length&&result.policy.objects[0].id==='host'&&result.policy.objects[1].id==='remote','Editar el existente no permite conservar ambos');
+ review=objectImportReview(homonym);review.entries[0].object.name='Servidor remoto';result=prepareObjectImport(homonym,review);
+ assert(!result.conflicts.length&&result.policy.objects[1].name==='Servidor remoto','No se puede editar el importado');
+ assert(JSON.stringify(draft)===originalDraft,'La revisión modifica el borrador antes de confirmar');
+ for(const source of [{objects:[host,host]},{format:'runfw-objects',version:2,objects:[host]},{objects:[]},{objects:[{...host,members:'host'}]},{objects:[{...host,tags:'oficina'}]},{objects:[{...host,tags:[42]}]}]){
   let failed=false;try{prepareObjectImport(source)}catch{failed=true}
   assert(failed&&draft.objects.length===1,'Debe rechazar archivos incompletos sin cambiar el borrador');
  }
@@ -399,30 +417,67 @@ window.addEventListener('error',event=>errors.push(event.message));
  };
  await chooseFile('{');
  assert(dlg.querySelector('button.primary').disabled&&$('#problem').textContent.includes('JSON'),'JSON inválido habilita importar');
- await chooseFile(JSON.stringify({objects:[group,host]}));
- assert(!dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('2 objetos'),'Falta resumen de importación');
+ await chooseFile(JSON.stringify({objects:[group,{...host,value:'192.0.2.20'}]}));
+ assert(dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('conflictos pendientes'),'Un conflicto permite importar sin revisión');
+ assert(dlg.querySelectorAll('.import-object').length===2,'El conflicto no muestra ambos objetos');
+ const conflictValue=dlg.querySelector('[data-import-side="incoming"] [name=value]');
+ conflictValue.value='192.0.2.30';conflictValue.dispatchEvent(new Event('change',{bubbles:true}));
+ const decision=dlg.querySelector('[data-import-decision] select');
+ decision.value='replace';decision.dispatchEvent(new Event('change',{bubbles:true}));
+ assert(!dlg.querySelector('button.primary').disabled&&$('#objectImportSummary').textContent.includes('2 objetos'),'Falta resumen tras resolver el conflicto');
  rejectPreview=true;
  await importForm.onsubmit(new Event('submit',{cancelable:true}));
  assert(dlg.open&&draft.objects.length===1,'La validación fallida modifica el borrador');
  rejectPreview=false;
  await importForm.onsubmit(new Event('submit',{cancelable:true}));
- assert(!dlg.open&&draft.objects.length===3&&dirty,'La importación no llega al borrador');
- assert(draft.objects[1].members[0]===draft.objects[2].id&&draft.rules[0].src==='host','Referencias dañadas tras importar');
+ assert(!dlg.open&&draft.objects.length===2&&draft.objects[0].value==='192.0.2.30'&&dirty,'La importación no aplica la decisión revisada');
+ assert(draft.objects[1].members[0]==='host'&&draft.rules[0].src==='host','Referencias dañadas tras importar');
  await action('update');await reload();
- assert(draft.objects.length===3&&!dirty,'Los objetos importados no se conservan al guardar y recargar');
+ assert(draft.objects.length===2&&!dirty,'Los objetos importados no se conservan al guardar y recargar');
  const nativeCreate=URL.createObjectURL,nativeClick=HTMLAnchorElement.prototype.click;
  let download,downloadName;
  URL.createObjectURL=blob=>{download=blob;return 'blob:test'};
  HTMLAnchorElement.prototype.click=function(){downloadName=this.download};
  await action('exportObjects');
  URL.createObjectURL=nativeCreate;HTMLAnchorElement.prototype.click=nativeClick;
- assert(JSON.parse(await download.text()).objects.length===3&&downloadName.startsWith('runfw-objetos-'),'El botón no descarga todos los objetos');
+ assert(JSON.parse(await download.text()).objects.length===2&&downloadName.startsWith('runfw-objetos-'),'El botón no descarga todos los objetos');
  user.role='viewer';render();
  assert($('[data-op=importObjects]').disabled&&!$('[data-op=exportObjects]').disabled,'Permisos incorrectos de importación/exportación');
  await action('importObjects');assert(!dlg.open,'Un lector puede importar objetos');
  user.role='admin';state.pending={};render();
  assert($('[data-op=importObjects]').disabled,'Se puede importar durante una aplicación pendiente');
  state.pending=null;
+ // Any se representa con una cadena vacía; no es una referencia de objeto.
+ const anyRule={id:'any',name:'Establecidas',chain:'input',action:'accept',src:'',dst:'',service:'',ct:'established,related'};
+ const natRule={...anyRule,id:'nat',name:'NAT',chain:'postrouting',action:'masquerade'};
+ const referenceRule={...anyRule,id:'reference',src:['host',{kind:'address',value:'192.0.2.11'}]};
+ draft={objects:[structuredClone(host)],rules:[anyRule,natRule,referenceRule],drop_by_default:['forward']};
+ const beforeTransfer=JSON.stringify(draft);
+ const filterExport=policyExport('filter'),natExport=policyExport('nat');
+ assert(filterExport.rules.length===2&&natExport.rules.length===1,'La exportación mezcla Access Control y NAT');
+ assert(!('objects' in filterExport)&&!('objects' in natExport),'La exportación de políticas incluye objetos');
+ assert(filterExport.rules[0].src===''&&filterExport.rules[0].dst===''&&filterExport.rules[0].service==='','Exportar Any cambia sus valores');
+ assert(filterExport.version===2&&filterExport.rules[1].src[0]==='host','La política no conserva la ID del objeto referenciado');
+ for(const [source,scope,count] of [[filterExport,'filter',2],[natExport,'nat',1],[structuredClone(draft),'filter',2]]){
+  const result=preparePolicyImport(source,scope),added=result.policy.rules.slice(draft.rules.length);
+  assert(result.count===count&&added[0].src===''&&added[0].service==='','No se puede reimportar Any');
+  assert(JSON.stringify(result.policy.objects)===JSON.stringify(draft.objects)&&result.policy.drop_by_default.join(',')==='forward','Importar políticas modifica objetos o cadenas');
+  assert(added.every(rule=>isNatRule(rule)===(scope==='nat')),'La importación mezcla pestañas');
+ }
+ assert(JSON.stringify(draft)===beforeTransfer,'Preparar la transferencia modifica el borrador');
+ draft.objects[0].name='Nombre cambiado en destino';
+ const renamedImport=preparePolicyImport(filterExport,'filter');
+ assert(renamedImport.policy.rules.at(-1).src[0]==='host','Renombrar el objeto rompe la importación por ID');
+ const legacy={format:'runfw-policies',version:1,scope:'filter',rules:[{...anyRule,src:{object:'Nombre cambiado en destino'}}]};
+ assert(preparePolicyImport(legacy,'filter').policy.rules.at(-1).src==='host','Se pierde la compatibilidad con exportaciones anteriores');
+ draft.objects[0].id='other-id';
+ let wrongId=false;try{preparePolicyImport(filterExport,'filter')}catch{wrongId=true}
+ assert(wrongId,'Una política se enlaza por nombre a una ID diferente');
+ draft.objects[0].id='host';
+
+ draft.rules.push({...anyRule,id:'missing',src:'missing-object'});
+ let missingFailed=false;try{policyExport('filter')}catch{missingFailed=true}
+ assert(missingFailed,'La exportación oculta referencias realmente inexistentes');
  document.getElementById('result').textContent='PASS: editor, grupos, revisión inicial e importación/exportación de objetos';
 })().catch(error=>document.getElementById('result').textContent='FAIL: '+error.message+' '+error.stack);
 """

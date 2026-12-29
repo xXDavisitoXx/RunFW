@@ -243,7 +243,7 @@ function policy(){
  const r=list.find(r=>r.id===selected&&hooks.includes(r.chain));
  $('#view').innerHTML=`<div class="work ${explorer?'':'closed'}"><div class="stack"><section class="panel">
  ${tabs}
- <div class="row bar"><div class="actions">${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}${button('importPolicies','Importar Políticas','down','',!edit())}${button('exportPolicies','Exportar Políticas','up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${search('rules','Buscar reglas…')}${mini('explorer','panel','Explorer')}</div></div>
+ <div class="row bar"><div class="actions">${search('rules','Buscar reglas…')}${button('rule','Añadir regla','plus','primary',!edit())}${button('resetView','Restablecer vista','refresh')}${button('importPolicies','Importar Políticas','down','',!edit())}${button('exportPolicies','Exportar Políticas','up','',!list.some(r=>!managedWebRule(r)))}</div><div class="flex">${mini('explorer','panel','Explorer')}</div></div>
  ${table(['Nº','Nombre','Comentario','Aciertos','Origen','Destino','Servicio','Estado','Acción','Log',''],rows,'rules')}
  ${rows?'':empty('Sin reglas en esta vista','Añade la primera regla de la política.')}
  <div class="bar muted">Default Rule · ${hooks.map(c=>c+' '+(tab==='filter'&&draft.drop_by_default?.includes(c)?'drop':'accept')).join(' / ')}</div></section>
@@ -321,16 +321,16 @@ function mapRuleOperands(rule,map){
 function policyExport(scope){
  if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
  const rules=draft.rules.filter(r=>!managedWebRule(r)&&isNatRule(r)===(scope==='nat')).map(rule=>mapRuleOperands(rule,value=>{
-  if(typeof value!=='string')return value;
+  if(typeof value!=='string'||value==='')return value;
   const object=draft.objects.find(o=>o.id===value);
   if(!object)throw Error('La regla hace referencia a un objeto que no existe.');
-  return {object:object.name};
+  return value;
  }));
- return {format:'runfw-policies',version:1,scope,rules};
+ return {format:'runfw-policies',version:2,scope,rules};
 }
 function preparePolicyImport(data,scope){
  if(!['filter','nat'].includes(scope))throw Error('Selecciona Access Control o NAT.');
- if(data?.format!==undefined&&(data.format!=='runfw-policies'||data.version!==1||data.scope!==scope))throw Error(`El archivo no corresponde a ${policyScope(scope)}. Cada panel importa solo sus políticas.`);
+ if(data?.format!==undefined&&(data.format!=='runfw-policies'||![1,2].includes(data.version)||data.scope!==scope))throw Error(`El archivo no corresponde a ${policyScope(scope)}. Cada panel importa solo sus políticas.`);
  const source=Array.isArray(data)?{rules:data}:data?.rules?data:data?.staged??data?.active;
  if(!Array.isArray(source?.rules))throw Error('El archivo no contiene políticas de RunFW.');
  const ids=new Set(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
@@ -340,11 +340,13 @@ function preparePolicyImport(data,scope){
   return !managedWebRule(r)&&isNatRule(r)===(scope==='nat');
  }).map(rule=>{
   const copy=mapRuleOperands(rule,value=>{
+   if(value==='')return value;
    let name;
    if(typeof value==='string'){
-    name=source.objects?.find(o=>o.id===value)?.name;
-    if(!name)throw Error('La copia no incluye el nombre de un objeto referenciado. Usa una exportación de políticas de RunFW.');
+    if(!draft.objects.some(o=>o.id===value))throw Error(`Falta el objeto con ID «${value}». Impórtalo primero desde Objetos.`);
+    return value;
    }else if(value&&typeof value==='object'&&Object.hasOwn(value,'object')){
+    if(data?.version===2)throw Error('Las políticas de versión 2 deben referenciar objetos por ID.');
     if(Object.keys(value).length!==1||typeof value.object!=='string')throw Error('Referencia de objeto inválida.');
     name=value.object;
    }else return value;
@@ -367,78 +369,153 @@ function preparePolicyImport(data,scope){
 function importPolicies(){
  if(!edit()||!['filter','nat'].includes(tab))return;
  const scope=tab;
- jsonImport(`Importar Políticas · ${policyScope(scope)}`,`<p>Se añadirán únicamente las reglas de ${policyScope(scope)} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.</p><p>Si las reglas usan objetos, deben existir con el mismo nombre: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.</p>`,data=>preparePolicyImport(data,scope),'reglas');
+ jsonImport(`Importar Políticas · ${policyScope(scope)}`,`<p>Se añadirán únicamente las reglas de ${policyScope(scope)} al borrador. Los objetos, las otras pestañas y las decisiones por defecto de las cadenas se conservarán.</p><p>Los objetos referenciados deben existir con la misma ID: impórtalos primero desde Objetos. La regla de acceso web de RunFW se conserva y no se transfiere.</p>`,data=>preparePolicyImport(data,scope),'reglas');
 }
-function prepareObjectImport(data){
+function readObjectImport(data){
  if(data?.format!==undefined&&(data.format!=='runfw-objects'||data.version!==1))throw Error('Formato o versión de objetos no compatible.');
  const source=Array.isArray(data)?data:data?.objects??data?.staged?.objects??data?.active?.objects;
- if(!Array.isArray(source)||!source.length)throw Error('El archivo no contiene objetos. Usa una exportación de objetos, una política o una copia de estado JSON de RunFW.');
- if(source.length+draft.objects.length>2000)throw Error('Máximo 2000 objetos en total.');
- const ids=new Map(),usedIds=new Set([...draft.objects,...draft.rules].map(o=>o.id));
- const names=new Set(draft.objects.map(o=>o.name.toLocaleLowerCase()));
- let renamed=0;
- const imported=source.map(o=>{
-  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!o.id||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.tags!==undefined&&(!Array.isArray(o.tags)||!o.tags.every(tag=>typeof tag==='string')))||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
-  let id;do{id=newId()}while(usedIds.has(id));usedIds.add(id);ids.set(o.id,id);
-  let name=o.name;
-  if(names.has(name.toLocaleLowerCase())){
-   let n=1;
-   do{
-    const suffix=` (importado ${n++})`,base=Array.from(o.name);
-    while(new TextEncoder().encode(base.join('')+suffix).length>80)base.pop();
-    name=base.join('')+suffix;
-   }while(names.has(name.toLocaleLowerCase()));
-   renamed++;
+ if(!Array.isArray(source)||!source.length)throw Error('El archivo no contiene objetos de RunFW.');
+ if(source.length>2000)throw Error('Máximo 2000 objetos por archivo.');
+ const ids=new Set();
+ for(const o of source){
+  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!/^[a-zA-Z0-9-]{1,36}$/.test(o.id)||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.tags!==undefined&&(!Array.isArray(o.tags)||!o.tags.every(tag=>typeof tag==='string')))||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
+  ids.add(o.id);
+ }
+ return structuredClone(source);
+}
+function sameImportedObject(a,b){
+ const values=o=>[o.id,o.name,o.kind,o.value||'',o.comment||'',o.icon||'',o.color||'',o.members||[],o.tags||[]];
+ return JSON.stringify(values(a))===JSON.stringify(values(b));
+}
+function objectImportReview(data){
+ return {baseline:JSON.stringify(draft),existing:structuredClone(draft.objects),entries:readObjectImport(data).map(object=>({object,decision:''})),shown:new Set()};
+}
+function prepareObjectImport(data,review=objectImportReview(data)){
+ if(review.baseline!==JSON.stringify(draft))throw Error('El borrador ha cambiado. Selecciona de nuevo el archivo para revisar los conflictos.');
+ const policy=structuredClone(draft);policy.objects=structuredClone(review.existing);
+ const conflicts=[];let count=0,reused=0,discarded=0;
+ for(const [index,entry] of review.entries.entries()){
+  const o=structuredClone(entry.object);
+  if(entry.decision==='discard'){discarded++;continue;}
+  const at=policy.objects.findIndex(other=>other.id===o.id);
+  if(at!==-1){
+   if(sameImportedObject(policy.objects[at],o)){reused++;continue;}
+   if(entry.decision!=='replace'){
+    conflicts.push({index,other:policy.objects[at],reason:'Misma ID con contenido diferente. Elige cuál conservar.'});continue;
+   }
+  }else if(draft.rules.some(rule=>rule.id===o.id))throw Error(`La ID «${o.id}» ya pertenece a una regla.`);
+  const duplicate=policy.objects.find(other=>other.id!==o.id&&other.name.toLowerCase()===o.name.toLowerCase());
+  if(duplicate){conflicts.push({index,other:duplicate,reason:'Mismo nombre con IDs distintas. Cambia uno de los nombres o descarta el nuevo.'});continue;}
+  if(at===-1)policy.objects.push(o);else policy.objects[at]=o;
+  count++;
+ }
+ const names=new Set();
+ for(const o of policy.objects){
+  if(names.has(o.name.toLowerCase()))throw Error('Hay nombres repetidos entre los objetos existentes. Corrige los nombres antes de importar.');
+  names.add(o.name.toLowerCase());
+ }
+ if(policy.objects.length>2000)throw Error('Máximo 2000 objetos en total.');
+ if(!conflicts.length){
+  const ids=new Set(policy.objects.map(o=>o.id));
+  for(const o of policy.objects)for(const id of o.members||[])if(!ids.has(id)){
+   const index=review.entries.findIndex(entry=>entry.object.id===o.id);
+   const reason=`Al grupo «${o.name}» le falta el miembro con ID «${id}». Edita los miembros o descarta el grupo.`;
+   if(index===-1)throw Error(reason);
+   if(!conflicts.some(conflict=>conflict.index===index))conflicts.push({index,reason});
   }
-  names.add(name.toLocaleLowerCase());
-  return {...structuredClone(o),id,name};
- });
- for(const o of imported)if(o.members)o.members=o.members.map(id=>{
-  if(!ids.has(id))throw Error('Falta un miembro de un grupo en el archivo. Exporta también todos sus miembros.');
-  return ids.get(id);
- });
- const policy=structuredClone(draft);policy.objects.push(...imported);
- return {policy,count:imported.length,renamed};
+ }
+ return {policy,count,reused,discarded,conflicts};
+}
+function objectConflictFields(o,side,index){
+ const kinds=[['address','Equipo o red'],...portProtocols,['tcp-udp','TCP y UDP'],['protocol','Protocolo de red'],['icmpv6','Descubrimiento IPv6'],['address-group','Grupo IP'],['service-group','Grupo de servicios']];
+ return `<section class="stack import-object" data-import-side="${side}" data-import-index="${index}"><h3>${side==='existing'?'Objeto existente':'Objeto del archivo'}</h3><label>ID<input value="${esc(o.id)}" readonly></label>${input('name','Nombre',o.name,'text','required maxlength="80"')}${select('kind','Tipo',kinds,o.kind)}${input('value','Valor',o.value,'text','')}<label>Miembros del grupo (IDs separadas por comas)<input name="members" value="${esc((o.members||[]).join(', '))}"></label>${input('tags','Tags',(o.tags||[]).join(', '),'text','')}${select('icon','Icono',objectIcons,o.icon||'')}${select('color','Color',objectColors,o.color||'')}<label>Comentario<textarea name="comment" maxlength="256">${esc(o.comment)}</textarea></label></section>`;
+}
+function renderObjectImportReview(review,result,refresh){
+ const area=$('#objectImportReview');
+ for(const conflict of result.conflicts)review.shown.add(conflict.index);
+ area.innerHTML=[...review.shown].map(index=>{
+  const entry=review.entries[index],o=entry.object;
+  const conflict=result.conflicts.find(c=>c.index===index);
+  const other=conflict?.other||review.existing.find(other=>other.id===o.id||other.name.toLowerCase()===o.name.toLowerCase());
+  const existingIndex=other?review.existing.findIndex(item=>item.id===other.id):-1;
+  const incomingIndex=other?review.entries.findIndex(item=>item!==entry&&item.object.id===other.id):-1;
+  const sameId=review.existing.some(item=>item.id===o.id);
+  const options=[['',sameId?'Selecciona cuál conservar':'Conservar ambos (resuelve los nombres repetidos)'],['discard','Descartar el nuevo']];
+  if(sameId)options.push(['replace','Usar el importado para esta ID']);
+  return `<article class="stack import-conflict"><strong>${esc(conflict?.reason||'Conflicto revisado')}</strong><div class="split">${other?objectConflictFields(other,existingIndex!==-1?'existing':'incoming',existingIndex!==-1?existingIndex:incomingIndex):'<p>Ya no hay un objeto en conflicto.</p>'}${objectConflictFields(o,'incoming',index)}</div><div data-import-decision="${index}">${select('decision','Decisión',options,entry.decision)}</div>${sameId?'<small>Al usar el importado, los grupos y las reglas que referencian esta ID pasarán a utilizar sus nuevos valores.</small>':''}</article>`;
+ }).join('');
+ dlg.classList.toggle('import-review',review.shown.size>0);
+ area.onchange=event=>{
+  const decision=event.target.closest('[data-import-decision]');
+  const card=event.target.closest('[data-import-side]');
+  try{
+   if(decision)review.entries[Number(decision.dataset.importDecision)].decision=event.target.value;
+   else if(card){
+    const o=card.dataset.importSide==='existing'?review.existing[Number(card.dataset.importIndex)]:review.entries[Number(card.dataset.importIndex)].object;
+    const field=event.target.name;
+    if(field==='members')o.members=event.target.value.split(',').map(id=>id.trim()).filter(Boolean);
+    else if(field==='tags')o.tags=parseObjectTags(event.target.value);
+    else if(['name','kind','value','icon','color','comment'].includes(field))o[field]=event.target.value;
+   }
+   refresh();
+  }catch(error){$('#problem').textContent=error.message;dlg.querySelector('button.primary').disabled=true;}
+ };
 }
 function importObjects(){
  if(!edit())return;
- jsonImport('Importar Objetos',`<p>Selecciona una exportación de objetos, una política o una copia de estado JSON de RunFW (se usa la política guardada o, si no existe, la activa). Solo se leerán sus objetos.</p><p>Se añadirán al borrador conservando los grupos. Los nombres repetidos recibirán un sufijo. Las reglas se conservarán.</p>`,prepareObjectImport,'objetos');
+ let review;
+ jsonImport('Importar Objetos',`<p>Solo se importarán objetos. Sus IDs y las referencias de los grupos se conservarán. Los objetos idénticos se reutilizarán.</p><p>Si hay conflictos, compara y edita ambos objetos, elige cuál conservar o descarta el nuevo. Nada cambiará hasta confirmar la importación.</p>`,data=>prepareObjectImport(data,review),'objetos',{
+  read(data){review=objectImportReview(data)},
+  render(result,refresh){renderObjectImportReview(review,result,refresh)}
+ });
 }
-function jsonImport(title,description,prepare,noun){
+function jsonImport(title,description,prepare,noun,review={}){
  let data;
- modal(title,`${description}${input('file','Archivo JSON','','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p>`,'Importar',async()=>{
+ modal(title,`${description}${input('file','Archivo JSON','','file','required accept=".json,application/json"')}<p id="objectImportSummary" role="status"></p><div id="objectImportReview" class="stack"></div>`,'Importar',async()=>{
   if(!edit())throw Error('La política ya no se puede editar.');
   if(!data)throw Error('Selecciona un archivo JSON válido.');
-  const {policy,count,renamed}=prepare(data);
-  await api('preview',{policy});
+  const {policy,count,conflicts}=prepare(data);
+  if(conflicts?.length)throw Error('Resuelve los conflictos antes de importar.');
+  const baseline=JSON.stringify(draft),form=dlg.querySelector('form');
+  const controls=[...form.querySelectorAll('input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')];
+  controls.forEach(control=>control.disabled=true);
+  try{await api('preview',{policy})}finally{controls.forEach(control=>control.disabled=false)}
+  if(!dlg.open||!form.isConnected)return;
   if(!edit())throw Error('La política ya no se puede editar.');
+  if(JSON.stringify(draft)!==baseline)throw Error('El borrador ha cambiado durante la validación. Revisa la importación de nuevo.');
   draft=policy;changed();
-  dlg.close();notice(`${count} ${noun} en el borrador${renamed?` (${renamed} renombrados)`:''}. Pulsa «Guardar política» para conservarlos.`);
+  dlg.close();notice(`${count} ${noun} importados. Pulsa «Guardar política» para conservar los cambios.`);
  });
  const fileInput=dlg.querySelector('[name=file]'),submit=dlg.querySelector('button.primary');
  submit.disabled=true;
+ const refresh=()=>{
+  const result=prepare(data),pending=result.conflicts?.length||0;
+  $('#problem').textContent='';
+  $('#objectImportSummary').textContent=`${result.count} ${noun} para importar${result.reused?`; ${result.reused} ya existentes`:''}${result.discarded?`; ${result.discarded} descartados`:''}${pending?`; ${pending} conflictos pendientes`:''}.`;
+  review.render?.(result,()=>{try{refresh()}catch(error){notice(error.message);submit.disabled=true}});
+  submit.disabled=pending>0;
+ };
  fileInput.onchange=async()=>{
-  data=undefined;submit.disabled=true;$('#problem').textContent='';$('#objectImportSummary').textContent='';
+  data=undefined;submit.disabled=true;$('#problem').textContent='';$('#objectImportSummary').textContent='';$('#objectImportReview').innerHTML='';dlg.classList.remove('import-review');
   const file=fileInput.files[0];if(!file)return;
   try{
    if(file.size>5*1024*1024)throw Error('El archivo supera el límite de 5 MB.');
    let parsed;try{parsed=JSON.parse(await file.text())}catch{throw Error('No se pudo leer el archivo JSON.');}
    if(fileInput.files[0]!==file||!fileInput.isConnected)return;
-   const {count,renamed}=prepare(parsed);data=parsed;
-   $('#objectImportSummary').textContent=`${count} ${noun} para importar${renamed?`; ${renamed} nombres repetidos se renombrarán`:''}.`;
-   submit.disabled=false;
+   review.read?.(parsed);data=parsed;refresh();
   }catch(error){if(fileInput.files[0]===file&&fileInput.isConnected)notice(error.message)}
  };
 }
 
 function modal(title,body,save,submit,extraAction=''){
+ dlg.classList.remove('import-review');
  dlg.innerHTML=`<form class="stack"><div class="row"><h2>${esc(title)}</h2>${mini('close','close','Cerrar')}</div>${body}<p id="problem" role="alert" class="red"></p><div class="actions">${extraAction}${button('close',save?'Cancelar':'Cerrar')}${save?`<button class="primary">${esc(save)}</button>`:''}</div></form>`;
  dlg.showModal();
  dlg.querySelector('form').onsubmit=async e=>{
   e.preventDefault();if(!submit)return;
   const f=e.currentTarget,buttons=f.querySelectorAll('.actions button:not(:disabled)');
   for(const b of buttons)b.disabled=true;
-  try{await submit(Object.fromEntries(new FormData(f)));dlg.close()}catch(e){notice(e.message)}finally{for(const b of buttons)b.disabled=false}
+  try{await submit(Object.fromEntries(new FormData(f)));if(f.isConnected)dlg.close()}catch(e){notice(e.message)}finally{for(const b of buttons)b.disabled=false}
  };
 }
 function editObject(i){

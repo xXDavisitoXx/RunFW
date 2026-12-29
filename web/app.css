@@ -146,3 +146,4 @@ tbody tr.origin-template:hover,tbody tr.origin-template.selected,tbody tr.origin
 .tcp-flags-field{position:relative;min-width:0}.tcp-flags-field>label{display:block}.tcp-flags-field small{display:block;margin-top:8px;color:var(--muted)}
 
 .object-tags{display:block;color:var(--muted);font-size:12px;font-weight:400;overflow-wrap:anywhere;white-space:normal}
+dialog.import-review{width:min(1000px,95vw)}.import-conflict{padding:16px;border:1px solid var(--line);border-radius:8px}.import-object{padding:14px;background:var(--bg);border-radius:7px;gap:10px}.import-object input[readonly]{color:var(--muted);font-family:monospace}
