@@ -1071,13 +1071,36 @@ function logResults(){
  const event=events.find(e=>e.ts+'|'+e.msg===logView.selected);
  $('#log-detail').innerHTML=event?`<div class="row"><h3>Detalles del evento</h3>${mini('logDetailClear','close','Cerrar detalles')}</div><div class="actions">${button('logFrom:src','Filtrar por origen','plus')}${button('logFrom:dst','Filtrar por destino','plus')}${button('logFrom:rule','Filtrar por regla','plus')}</div><pre>${esc(event.msg)}</pre>`:'Selecciona un evento para ver el mensaje completo y filtrar por sus campos.';
 }
+function logExportData(){
+ const table=$('#log-table table');
+ const columns=[...table.querySelectorAll('thead th')].map(th=>th.querySelector('.log-sort span')?.textContent.trim()||'');
+ const value=cell=>{
+  const entity=cell.querySelector('.log-entity > span:last-child');
+  if(!entity)return cell.textContent.trim();
+  const name=entity.firstChild?.textContent.trim()||'';
+  const raw=entity.querySelector('small')?.textContent.trim()||'';
+  return raw?`${name} (${raw})`:name;
+ };
+ const rows=[...table.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(value));
+ return {columns,rows};
+}
+function exportLogs(format){
+ const {columns,rows}=logExportData();
+ const csvCell=value=>`"${String(value).replace(/^[\s]*[=+\-@]/,match=>"'"+match).replaceAll('"','""')}"`;
+ const content=format==='csv'?'\ufeff'+[columns,...rows].map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n':JSON.stringify(rows.map(row=>Object.fromEntries(columns.map((name,i)=>[name,row[i]]))),null,2);
+ const type=format==='csv'?'text/csv;charset=utf-8':'application/json;charset=utf-8';
+ const url=URL.createObjectURL(new Blob([content],{type}));
+ const link=document.createElement('a');link.href=url;link.download=`runfw-logs-${new Date().toISOString().replace(/[:.]/g,'-')}.${format}`;
+ document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ $('#log-export').open=false;
+}
 function logsPanel(){
  if(page!=='logs')return;
  const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('#log-object-search')?.value||'',pickerOpen=!!$('#log-object-picker')&&!$('#log-object-picker').hidden;
  $('#view').innerHTML=`<div class="log-work"><section class="panel log-panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label></div></div>
  <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="Elegir objeto para la consulta" aria-label="Elegir objeto para la consulta" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="Buscar por nombre, valor o Tags…" aria-label="Buscar objetos"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="Insertar ${esc(o.name)} en la consulta">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty('Sin objetos de red','Crea equipos o redes desde Objetos.','objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
  ${logView.period==='custom'?`<div class="bar actions">${input('logSince','Desde',logView.since,'datetime-local')}${input('logUntil','Hasta',logView.until,'datetime-local')}<small>Hora local del navegador</small></div>`:''}
- <div class="bar log-help"><span>Atajos:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar consulta','close')}</div></form>
+ <div class="bar log-help"><span>Atajos:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar consulta','close')}<details id="log-export" class="log-export"><summary>Exportar <span aria-hidden="true">▾</span></summary><div class="log-export-menu"><button type="button" data-op="logExport:csv">CSV</button><button type="button" data-op="logExport:json">JSON</button></div></details></div></form>
  <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?'Consultando journal…':logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?'Actualizado '+new Date(logView.updated).toLocaleTimeString('es-ES'):'Sin consultar'}</span><small>Reglas con registro activado · límite antes de filtrar · retención de journald</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>
  </div>`;
  $('#log-form').onsubmit=e=>{e.preventDefault();readLogControls();fetchLogs()};
@@ -1198,6 +1221,7 @@ async function action(op,arg){
  if(op==='closeRule'){closeRule();return}
  if(op==='logClear'){logRule='';logView.query='';$('#log-query').value='';logResults();return}
  if(op==='logSort'){const column=Number(arg);if(!Number.isInteger(column)||column<0||column>8)return;logView.sortDirection=logView.sortColumn===column&&logView.sortDirection==='asc'?'desc':'asc';logView.sortColumn=column;logResults();$(`[data-op="logSort:${column}"]`)?.focus({preventScroll:true});return}
+ if(op==='logExport'){if(['csv','json'].includes(arg))exportLogs(arg);return}
  if(op==='logPicker'){const picker=$('#log-object-picker');picker.hidden=!picker.hidden;const toggle=$('[data-op=logPicker]');toggle?.setAttribute('aria-expanded',String(!picker.hidden));if(!picker.hidden){$('#log-object-search').value='';filterLogObjects('');$('#log-object-search').focus()}return}
  if(op==='logRefresh'){readLogControls();await fetchLogs();return}
  if(op==='logAuto'){readLogControls();logView.auto=!logView.auto;logsPanel();scheduleLogs();return}
