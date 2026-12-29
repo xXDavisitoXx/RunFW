@@ -156,6 +156,12 @@ const isGroup=o=>['address-group','service-group'].includes(o.kind);
 const isAddress=o=>['address','address-group'].includes(o.kind);
 const isPortService=o=>['tcp','udp','tcp-udp','sctp','dccp','service-group'].includes(o.kind);
 const objectSummary=o=>isGroup(o)?(o.members||[]).map(id=>draft.objects.find(member=>member.id===id)?.name||id).join(', '):isAddress(o)?o.value:o.kind.toUpperCase()+' '+o.value;
+const objectTags=o=>o.tags?.length?`<small class="object-tags">Tags: ${esc(o.tags.join(', '))}</small>`:'';
+function parseObjectTags(value){
+ const seen=new Set(),tags=value.split(',').map(tag=>tag.trim()).filter(Boolean).filter(tag=>{const key=tag.toLowerCase();if(seen.has(key))return false;seen.add(key);return true});
+ if(tags.length>32||tags.some(tag=>Array.from(tag).length>40||/[\u0000-\u001f\u007f-\u009f]/.test(tag)))throw Error('Tags inválidas: máximo 32 por objeto y 40 caracteres por Tag, sin caracteres de control.');
+ return tags;
+}
 const objectType=o=>({'address-group':'Grupo IP','service-group':'Grupo de servicios',address:'Equipo / red'}[o.kind]||o.kind.toUpperCase());
 function uses(o){
  const related=new Set([o.id]);
@@ -200,7 +206,7 @@ function render(){
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
- return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar objetos…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
+ return `<section class="panel"><div class="row bar"><h3>Explorer</h3>${mini('object','plus','Crear objeto',!edit())}</div><div class="bar">${search('explorer','Buscar por nombre, valor o Tags…')}</div><div id="explorer" class="scroll">${draft.objects.map((o,i)=>`<button class="object" data-op="object:${i}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty('Sin objetos','Crea un objeto o un grupo con +','objects')}</div></section>`;
 }
 const natActions={
  prerouting:['dnat','redirect'],
@@ -293,8 +299,8 @@ function externalPolicy(){
 }
 const nativeExpressions=rule=>(rule.expr||[]).map(expr=>Object.keys(expr).join(', ')).join(' · ');
 function objects(){
- const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<strong>${esc(o.name)}</strong></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
- $('#view').innerHTML=`<div class="panel"><div class="bar row"><div class="actions"><h2>Explorer</h2>${search('objs','Buscar objetos…')}</div><div class="actions">${button('importObjects','Importar Objetos','down','',!edit())}${button('exportObjects','Exportar Objetos','up','',!draft.objects.length)}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
+ const rows=draft.objects.map((o,i)=>`<tr><td><span class="flex">${objectIcon(o)}<span><strong>${esc(o.name)}</strong>${objectTags(o)}</span></span></td><td>${esc(objectType(o))}</td><td>${esc(objectSummary(o))}</td><td>${button('uses:'+i,String(uses(o).length),'','bare')}</td><td>${esc(o.comment)}</td><td>${mini('object:'+i,'edit','Editar')}${mini('deleteObject:'+i,'trash','Eliminar',!edit())}</td></tr>`).join('');
+ $('#view').innerHTML=`<div class="panel"><div class="bar row"><div class="actions"><h2>Explorer</h2>${search('objs','Buscar por nombre, valor o Tags…')}</div><div class="actions">${button('importObjects','Importar Objetos','down','',!edit())}${button('exportObjects','Exportar Objetos','up','',!draft.objects.length)}${button('object','Nuevo objeto','plus','primary',!edit())}</div></div>${table(['Objeto','Tipo','Valor','Referencias','Comentario',''],rows,'objs')}${rows?'':empty('Sin objetos','Define equipos, redes, servicios y grupos para reutilizarlos en las reglas.','objects')}</div>`;
 }
 
 function objectExport(){
@@ -372,7 +378,7 @@ function prepareObjectImport(data){
  const names=new Set(draft.objects.map(o=>o.name.toLocaleLowerCase()));
  let renamed=0;
  const imported=source.map(o=>{
-  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!o.id||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
+  if(!o||typeof o!=='object'||Array.isArray(o)||typeof o.id!=='string'||!o.id||ids.has(o.id)||typeof o.name!=='string'||!o.name.trim()||typeof o.kind!=='string'||(o.tags!==undefined&&(!Array.isArray(o.tags)||!o.tags.every(tag=>typeof tag==='string')))||(o.members!==undefined&&(!Array.isArray(o.members)||!o.members.every(id=>typeof id==='string'))))throw Error('Archivo de objetos inválido: revisa los identificadores, nombres y miembros.');
   let id;do{id=newId()}while(usedIds.has(id));usedIds.add(id);ids.set(o.id,id);
   let name=o.name;
   if(names.has(name.toLocaleLowerCase())){
@@ -444,14 +450,16 @@ function editObject(i){
  ],isGroup(item)?item.kind:isPortService(item)?'service':'address')+
  `<div id="objectProtocol">${select('protocol','Protocolo',[...portProtocols,['tcp-udp','TCP y UDP']],item.kind||'tcp')}</div>`+
  `<div class="wide" id="objectValue"><label id="objectValueLabel">Dirección IP o red<input name="value" value="${esc(item.value)}" required aria-describedby="objectHelp"></label><small id="objectHelp" class="field-help"></small></div>`+
- `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar por nombre o dirección…')}<small id=memberSearchStatus role=status></small><div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small></span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
- `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos…')}<small id=parentSearchStatus role=status></small><div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
+ `<div class="wide" id="objectMembers"><label>Miembros del grupo</label>${search('groupMembers','Buscar por nombre, dirección o Tags…')}<small id=memberSearchStatus role=status></small><div id="groupMembers" class="group-members">${draft.objects.filter(o=>o.id!==item.id&&(isAddress(o)||isPortService(o))).map(o=>`<label class="flex" data-member-kind="${isAddress(o)?'address-group':'service-group'}"><input type="checkbox" name="member" value="${esc(o.id)}" ${item.members?.includes(o.id)?'checked':''}>${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectType(o))} · ${esc(objectSummary(o))}</small>${objectTags(o)}${objectTags(o)}</span></label>`).join('')}</div><small>Puedes dejar el grupo vacío y añadir miembros después (máximo 128). Los grupos IP deben usar la misma familia (IPv4 o IPv6). Los grupos de servicios admiten puertos TCP, UDP, SCTP y DCCP.</small></div>`+
+ `<div class="wide" id="assignGroups"><details><summary>Asignar a grupos</summary>${search('assignGroupList','Buscar grupos por nombre o Tags…')}<small id=parentSearchStatus role=status></small><div id="assignGroupList" class="group-members">${draft.objects.filter(o=>isGroup(o)&&o.id!==item.id).map(o=>`<label class="flex" data-parent-kind="${o.kind}"><input type="checkbox" name="parentGroup" value="${esc(o.id)}" ${o.members?.includes(item.id)?'checked':''}><span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></label>`).join('')||'<small>No hay grupos creados. Puedes crearlos después.</small>'}</div></details></div>`+
  `<div class="flex"><span id="objectIconPreview" class="object-icon-preview"></span>${select('icon','Icono',objectIcons,item.icon||'')}</div>`+
  select('color','Color del icono',objectColors,item.color||'');
  const deleteAction=i!==undefined&&edit()?button('deleteObject:'+i,'Eliminar objeto','trash','danger'):'';
- modal(i===undefined?'Crear objeto':'Editar objeto',`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
+ modal(i===undefined?'Crear objeto':'Editar objeto',`<div class="formgrid">${input('name','Nombre',item.name)}${fields}<div class="wide">${input('tags','Tags',(item.tags||[]).join(', '),'text','aria-describedby="objectTagsHelp" placeholder="Ejemplo: producción, oficina, servidores"')}<small id="objectTagsHelp" class="field-help">Separa las Tags con comas. Máximo 32 Tags de 40 caracteres cada una.</small></div><label class="wide">Comentario<textarea name="comment" maxlength="256">${esc(item.comment)}</textarea></label></div>`,edit()?'Guardar':null,async data=>{
   if(!edit())return;
   const copy=structuredClone(draft);
+  data.tags=parseObjectTags(data.tags);
+  if(!data.tags.length)delete data.tags;
   data.kind=data.objectType==='service'?data.protocol:data.objectType;
   if(isGroup(data)){
    data.members=[...dlg.querySelectorAll('[name=member]:checked:not(:disabled)')].map(input=>input.value);
@@ -533,7 +541,7 @@ function operandField(name,label,operand,editable){
   ${!service?`<div class="operand-selections" data-selections="${name}"></div>`:''}
   <small id="hint-${name}" ${editable?'':'hidden'}>${examples}</small>
   <div class="object-picker panel" id="picker-${name}" hidden>
-   <div class="picker-heading"><strong>Explorer</strong><input type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
+   <div class="picker-heading"><strong>Explorer</strong><input type="search" placeholder="Buscar por nombre, valor o Tags…" aria-label="Buscar objetos para ${label.toLowerCase()}"></div>
    <div class="picker-results"></div>
    <p class="muted picker-empty" role="status" hidden></p>
   </div>
@@ -743,7 +751,7 @@ function editRule(i){
    closePicker(form);
    if(wasOpen)return;
    const objects=draft.objects.filter(o=>(!isAddress(o))===(field.name==='service'));
-   results.innerHTML=objects.map(o=>`<button type="button" class="object" data-reference="${esc(o.id)}" title="${esc(o.name+' · '+objectSummary(o))}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('');
+   results.innerHTML=objects.map(o=>`<button type="button" class="object" data-reference="${esc(o.id)}" title="${esc(o.name+' · '+objectSummary(o))}">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('');
    search.value='';
    filterObjects();
    picker.hidden=false;
@@ -990,7 +998,7 @@ function logsPanel(){
  if(page!=='logs')return;
  const focused=document.activeElement,focusId=focused?.id,focusName=focused?.name,selection=focused?.selectionStart,selectionEnd=focused?.selectionEnd,objectSearch=$('#log-object-search')?.value||'',pickerOpen=!!$('#log-object-picker')&&!$('#log-object-picker').hidden;
  $('#view').innerHTML=`<div class="log-work"><section class="panel log-panel"><form id="log-form"><div class="bar row"><h2>Tráfico del firewall</h2><div class="actions">${button('logRefresh','Actualizar','refresh','',logView.busy)}<button type="button" data-op="logAuto" aria-pressed="${logView.auto}" class="${logView.auto?'log-live':''}">${icon('refresh')}${logView.auto?'Pausar':'Autoactualizar'}</button><label class="log-inline">Cada <select id="log-interval" aria-label="Intervalo de actualización">${[5,10,30,60].map(n=>`<option value="${n}" ${logView.interval===n?'selected':''}>${n} s</option>`).join('')}</select></label></div></div>
- <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="Elegir objeto para la consulta" aria-label="Elegir objeto para la consulta" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="Buscar objetos…" aria-label="Buscar objetos"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="Insertar ${esc(o.name)} en la consulta">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small></span></button>`).join('')||empty('Sin objetos de red','Crea equipos o redes desde Objetos.','objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
+ <div class="bar log-toolbar"><label class="log-inline">${icon('history')}<select id="log-period" aria-label="Intervalo de tiempo">${logPeriods.map(([k,v])=>`<option value="${k}" ${logView.period===k?'selected':''}>${v}</option>`).join('')}</select></label><div class="log-search-wrap"><div class="log-query-box"><input id="log-query" type="search" value="${esc(logView.query)}" placeholder='Buscar: src:192.168.1.0/24 action:drop o nombre de objeto' aria-label="Consulta de logs"><button type="button" class="bare log-picker-toggle" data-op="logPicker" title="Elegir objeto para la consulta" aria-label="Elegir objeto para la consulta" aria-expanded="${pickerOpen}" aria-controls="log-object-picker">${icon('plus')}</button></div><div id="log-object-picker" class="log-object-picker panel" ${pickerOpen?'':'hidden'}><div class="log-picker-fields"><input id="log-object-search" type="search" placeholder="Buscar por nombre, valor o Tags…" aria-label="Buscar objetos"></div><div class="log-object-list scroll" id="log-objects">${draft.objects.filter(isAddress).map(o=>`<button type="button" class="object" data-op="logObject:${draft.objects.indexOf(o)}" title="Insertar ${esc(o.name)} en la consulta">${objectIcon(o)}<span>${esc(o.name)}<small>${esc(objectSummary(o))}</small>${objectTags(o)}</span></button>`).join('')||empty('Sin objetos de red','Crea equipos o redes desde Objetos.','objects')}</div></div></div><button class="primary" type="submit">${icon('logs')}Buscar</button><select id="log-limit" aria-label="Límite de eventos">${[100,200,500].map(n=>`<option value="${n}" ${logView.limit===n?'selected':''}>Últimos ${n}</option>`).join('')}</select></div>
  ${logView.period==='custom'?`<div class="bar actions">${input('logSince','Desde',logView.since,'datetime-local')}${input('logUntil','Hasta',logView.until,'datetime-local')}<small>Hora local del navegador</small></div>`:''}
  <div class="bar log-help"><span>Atajos:</span>${['src','dst','service','action','rule','in','out','spt','dpt'].map(f=>button('logField:'+f,{src:'Origen',dst:'Destino',service:'Servicio',action:'Acción',rule:'Regla',in:'Entrada',out:'Salida',spt:'Puerto origen',dpt:'Puerto destino'}[f])).join('')}<small>Usa comillas para nombres con espacios.</small>${button('logClear','Limpiar consulta','close')}</div></form>
  <div id="log-query-error" class="red log-message" role="alert"></div><div id="log-chips" class="actions log-chips"></div><div class="bar row log-status"><span id="log-count"></span><span>${logView.busy?'Consultando journal…':logView.error?`<span class="red" role="alert">${esc(logView.error)}</span>`:logView.updated?'Actualizado '+new Date(logView.updated).toLocaleTimeString('es-ES'):'Sin consultar'}</span><small>Reglas con registro activado · límite antes de filtrar · retención de journald</small></div><div id="log-table"></div><div id="log-detail" class="pad stack muted"></div></section>

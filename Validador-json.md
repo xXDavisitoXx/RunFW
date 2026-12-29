@@ -16,6 +16,7 @@ El validador comprueba, entre otros aspectos:
 - los nombres de objetos no repetidos;
 - la longitud y el contenido permitido de nombres y comentarios;
 - iconos y colores admitidos;
+- Tags opcionales (`"tags": ["producción", "oficina"]`): máximo 32 por objeto, de 1 a 40 caracteres Unicode por Tag, sin espacios al principio o al final, comas, caracteres de control ni duplicados (sin distinguir mayúsculas);
 - referencias a objetos y grupos existentes;
 - ciclos, tipos incompatibles y límites de expansión de grupos;
 - cadenas base válidas (`prerouting`, `input`, `forward`, `output` y `postrouting`);

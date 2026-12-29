@@ -144,3 +144,5 @@ tbody tr.origin-template:hover,tbody tr.origin-template.selected,tbody tr.origin
 @media(max-width:600px){.log-toolbar{align-items:stretch}.log-search-wrap{flex-basis:100%;order:3}.log-toolbar>button.primary{order:4;flex:1}.log-work .bar{padding:10px}}
 
 .tcp-flags-field{position:relative;min-width:0}.tcp-flags-field>label{display:block}.tcp-flags-field small{display:block;margin-top:8px;color:var(--muted)}
+
+.object-tags{display:block;color:var(--muted);font-size:12px;font-weight:400;overflow-wrap:anywhere;white-space:normal}

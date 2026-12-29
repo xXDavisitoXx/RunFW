@@ -32,6 +32,8 @@ pub struct Object {
     value: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     comment: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     icon: String,
@@ -390,6 +392,17 @@ impl Policy {
             ensure(
                 names.insert(o.name.to_lowercase()),
                 "Ya existe un objeto con ese nombre. Escribe otro nombre",
+            )?;
+            let mut tags = HashSet::new();
+            ensure(
+                o.tags.len() <= 32 && o.tags.iter().all(|tag| {
+                    !tag.is_empty()
+                        && tag.trim() == tag
+                        && tag.chars().count() <= 40
+                        && !tag.chars().any(|c| c.is_control() || c == ',')
+                        && tags.insert(tag.to_lowercase())
+                }),
+                "Tags inválidas: máximo 32 por objeto, de 1 a 40 caracteres, sin comas, controles ni duplicados",
             )?;
             ensure(
                 matches!(
@@ -863,12 +876,37 @@ mod tests {
         let mut customized = legacy;
         customized["objects"][0]["icon"] = json!("router");
         customized["objects"][0]["color"] = json!("cyan");
+        customized["objects"][0]["tags"] = json!(["producción", "oficina central"]);
         let policy: Policy = serde_json::from_value(customized.clone()).unwrap();
         assert_eq!(serde_json::to_value(&policy).unwrap(), customized);
         assert_eq!(
             policy.compile(DEFAULT_TABLE, false).unwrap(),
             original.compile(DEFAULT_TABLE, false).unwrap()
         );
+    }
+    #[test]
+    fn object_tags_are_validated() {
+        let mut data = json!({"objects":[{
+            "id":"a", "kind":"address", "name":"Equipo", "value":"192.0.2.10", "comment":""
+        }], "rules":[]});
+        for tags in [json!([]), json!(["Producción", "oficina central", "防火墙"]), json!(["á".repeat(40)]),
+            json!((0..32).map(|i| format!("tag-{i}")).collect::<Vec<_>>())] {
+            data["objects"][0]["tags"] = tags;
+            let policy: Policy = serde_json::from_value(data.clone()).unwrap();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_ok());
+        }
+        for tags in [json!([""]), json!([" "]), json!([" oficina"]), json!(["oficina "]),
+            json!(["oficina,red"]), json!(["a\nb"]), json!(["a\u{7f}b"]), json!(["a\u{85}b"]),
+            json!(["Producción", "producción"]), json!(["á".repeat(41)]),
+            json!((0..33).map(|i| format!("tag-{i}")).collect::<Vec<_>>())] {
+            data["objects"][0]["tags"] = tags.clone();
+            let policy: Policy = serde_json::from_value(data.clone()).unwrap();
+            assert!(policy.compile(DEFAULT_TABLE, false).is_err(), "Accepted {tags}");
+        }
+        for tags in [json!("oficina"), json!([42]), json!(null)] {
+            data["objects"][0]["tags"] = tags;
+            assert!(serde_json::from_value::<Policy>(data.clone()).is_err());
+        }
     }
     fn grouped_policy() -> Policy {
         serde_json::from_value(json!({"objects":[
