@@ -231,7 +231,7 @@ fn dashboard_counts(table: &Value) -> Result<Value> {
         }
         if let Some(packets) = expr.iter().find_map(|stmt| stmt["counter"]["packets"].as_u64()) {
             *counts.entry((kind, hook, action)).or_default() += u128::from(packets);
-            policies.push(json!({"id":rule["comment"].as_str().unwrap().trim_start_matches("runfw-"),"packets":packets.to_string()}));
+            policies.push(json!({"id":rule["comment"].as_str().unwrap().trim_start_matches("runfw-"),"packets":packets.to_string(),"kind":kind}));
         }
     }
 
@@ -906,11 +906,11 @@ mod tests {
             "filter": {"input":{"drop":"18446744073709551620","reject":"0"}, "output":{"accept":"8"}},
             "nat": {"output":{"redirect":"2"}},
             "policies":[
-                {"id":"one","packets":u64::MAX.to_string()},
-                {"id":"two","packets":"5"},
-                {"id":"three","packets":"0"},
-                {"id":"five","packets":"8"},
-                {"id":"six","packets":"2"}
+                {"id":"one","packets":u64::MAX.to_string(),"kind":"filter"},
+                {"id":"two","packets":"5","kind":"filter"},
+                {"id":"three","packets":"0","kind":"filter"},
+                {"id":"five","packets":"8","kind":"filter"},
+                {"id":"six","packets":"2","kind":"nat"}
             ]
         }));
     }

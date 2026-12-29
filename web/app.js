@@ -1188,33 +1188,38 @@ function dashboardChart(kind,counts){
  }).join('')}</tr>`).join('')}</tbody></table></div></section>`;
 }
 const dashboardColors=['#3274d9','#159579','#d45b65','#ad7c26','#8860c4','#189cba','#bc6197','#738342'];
-function dashboardDistribution(counts){
- const policies=(counts.policies||[]).filter(rule=>BigInt(rule.packets)>0n).sort((a,b)=>BigInt(a.packets)>BigInt(b.packets)?-1:BigInt(a.packets)<BigInt(b.packets)?1:0);
- const total=policies.reduce((sum,rule)=>sum+BigInt(rule.packets),0n);
+function dashboardSectors(counts,kind){
+ const policies=(counts.policies||[]).filter(rule=>rule.kind===kind&&BigInt(rule.packets)>0n).sort((a,b)=>BigInt(a.packets)>BigInt(b.packets)?-1:BigInt(a.packets)<BigInt(b.packets)?1:0);
  const sectors=policies.slice(0,7).map(rule=>({name:rule.name||rule.id,packets:BigInt(rule.packets)}));
  if(policies.length>7)sectors.push({name:t("Otras políticas"),packets:policies.slice(7).reduce((sum,rule)=>sum+BigInt(rule.packets),0n)});
+ return sectors;
+}
+function dashboardDistribution(counts){
+ return `<div class="dashboard-charts">${['filter','nat'].map(kind=>{
+ const title=kind==='filter'?t("Access Control por aciertos"):t("NAT por aciertos");
+ const sectors=dashboardSectors(counts,kind);
+ const total=sectors.reduce((sum,rule)=>sum+rule.packets,0n);
  const share=value=>total?Number(value*10000n/total)/100:0;
  const legend=sectors.map((rule,i)=>`<li><span class="sector-color sector-${i}"></span><span class="sector-name" title="${esc(rule.name)}">${esc(rule.name)}</span><strong>${formatPackets(rule.packets)}</strong><small>${new Intl.NumberFormat(locale,{maximumFractionDigits:2}).format(share(rule.packets))}%</small></li>`).join('');
- return `<div class="dashboard-charts">
- <section class="panel"><div class="bar"><h2>${t("Políticas por aciertos")}</h2></div>
- ${total?`<div class="dashboard-sectors pad"><canvas id="policy-sectors" width="480" height="480" role="img" aria-label="${esc(t("Políticas por aciertos"))}"></canvas><ul class="sector-legend">${legend}</ul></div>`:empty(t("Sin aciertos"),t("Los gráficos aparecerán cuando las reglas registren paquetes."),'dashboard')}</section>
- </div>`;
+ return `<section class="panel"><div class="bar"><h2>${title}</h2></div>
+ ${total?`<div class="dashboard-sectors pad"><canvas id="policy-sectors-${kind}" width="480" height="480" role="img" aria-label="${esc(title)}"></canvas><ul class="sector-legend">${legend}</ul></div>`:empty(t("Sin aciertos"),t("Los gráficos aparecerán cuando las reglas registren paquetes."),'dashboard')}</section>`;
+ }).join('')}</div>`;
 }
 function drawPolicySectors(){
- const canvas=$('#policy-sectors');
- if(!canvas)return;
- const policies=(dashboardData?.counts.policies||[]).filter(rule=>BigInt(rule.packets)>0n).sort((a,b)=>BigInt(a.packets)>BigInt(b.packets)?-1:BigInt(a.packets)<BigInt(b.packets)?1:0);
- const values=policies.slice(0,7).map(rule=>BigInt(rule.packets));
- if(policies.length>7)values.push(policies.slice(7).reduce((sum,rule)=>sum+BigInt(rule.packets),0n));
- const total=values.reduce((sum,value)=>sum+value,0n);
- const ctx=canvas.getContext('2d');
- let start=-Math.PI/2;
- values.forEach((value,i)=>{
-  const end=i===values.length-1?Math.PI*1.5:start+Number(value)/Number(total)*Math.PI*2;
-  ctx.beginPath();ctx.moveTo(240,240);ctx.arc(240,240,225,start,end);ctx.closePath();
-  ctx.fillStyle=dashboardColors[i];ctx.fill();
-  start=end;
- });
+ for(const kind of ['filter','nat']){
+  const canvas=$(`#policy-sectors-${kind}`);
+  if(!canvas)continue;
+  const values=dashboardSectors(dashboardData?.counts||{},kind).map(rule=>rule.packets);
+  const total=values.reduce((sum,value)=>sum+value,0n);
+  const ctx=canvas.getContext('2d');
+  let start=-Math.PI/2;
+  values.forEach((value,i)=>{
+   const end=i===values.length-1?Math.PI*1.5:start+Number(value)/Number(total)*Math.PI*2;
+   ctx.beginPath();ctx.moveTo(240,240);ctx.arc(240,240,225,start,end);ctx.closePath();
+   ctx.fillStyle=dashboardColors[i];ctx.fill();
+   start=end;
+  });
+ }
 }
 function dashboardContent({status,counts,now}){
  const openPolicy=button('page:policy',t("Abrir Políticas"),'policy');

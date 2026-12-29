@@ -33,7 +33,9 @@ window.addEventListener('error',event=>errors.push(event.message));
   if(op==='dashboard'){
    dashboardRequests++;
    return {status:'ok',now:1,counts:{
-    filter:{input:{accept:'35',drop:'10'},forward:{drop:'5',reject:'0'}},nat:{output:{dnat:'4'},postrouting:{snat:'8'}}
+    filter:{input:{accept:'35',drop:'10'},forward:{drop:'5',reject:'0'}},nat:{output:{dnat:'4'},postrouting:{snat:'8'}},
+    policies:[{id:'filter-rule',name:'Acceso web',kind:'filter',packets:'50'},
+     {id:'nat-rule',name:'Salida NAT',kind:'nat',packets:'12'}]
    }};
   }
   if(op==='external_policy'){
@@ -220,6 +222,16 @@ window.addEventListener('error',event=>errors.push(event.message));
  assert(totals.join(',')==='35,15,0,12','El Dashboard debe sumar por acción sin mezclar Filter y NAT');
  assert($('#dashboard-filter').closest('section').querySelector('progress.drop').value===10,'Faltan los aciertos por hook');
  assert($('#dashboard-nat').closest('section').querySelector('progress.dnat').value===4,'Faltan los aciertos de NAT');
+ const filterSectors=$('#policy-sectors-filter'),natSectors=$('#policy-sectors-nat');
+ assert(filterSectors&&natSectors,'Deben aparecer los dos gráficos circulares');
+ assert(filterSectors.closest('section').textContent.includes('Acceso web')&&!filterSectors.closest('section').textContent.includes('Salida NAT'),'Access Control debe mostrar solo sus políticas');
+ assert(natSectors.closest('section').textContent.includes('Salida NAT')&&!natSectors.closest('section').textContent.includes('Acceso web'),'NAT debe mostrar solo sus políticas');
+ assert(natSectors.closest('section').textContent.includes('100%'),'Los porcentajes de NAT deben usar su propio total');
+ const grouped=dashboardSectors({policies:Array.from({length:9},(_,i)=>({id:String(i),kind:'nat',packets:String(i+1)})).concat({id:'filter',kind:'filter',packets:'1000'})},'nat');
+ assert(grouped.length===8&&grouped[7].name===t("Otras políticas")&&grouped[7].packets===3n,'NAT debe agrupar sus políticas restantes sin incluir Access Control');
+ const emptyNat=document.createElement('div');
+ emptyNat.innerHTML=dashboardDistribution({policies:[{id:'filter',kind:'filter',packets:'5'},{id:'nat',kind:'nat',packets:'0'}]});
+ assert(emptyNat.querySelector('#policy-sectors-filter')&&!emptyNat.querySelector('#policy-sectors-nat')&&emptyNat.textContent.includes(t("Sin aciertos")),'NAT sin aciertos debe mostrar su estado vacío');
  await action('page','policy');
  await action('page','dashboard');
  assert(dashboardRequests===3,'Volver al Dashboard debe consultar contadores');

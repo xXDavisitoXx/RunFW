@@ -5,6 +5,8 @@ const languageNames=Object.freeze({es:'Español',en:'English',fr:'Français',de:
 // Each entry supplies the English, French and German versions of a Spanish message.
 const translations={
  "Periodo":["Period","Période","Zeitraum"],
+ "Access Control por aciertos":["Access Control by hits","Contrôle d’accès par correspondances","Zugriffskontrolle nach Treffern"],
+ "NAT por aciertos":["NAT by hits","NAT par correspondances","NAT nach Treffern"],
  "Políticas por aciertos":["Policies by hits","Politiques par correspondances","Richtlinien nach Treffern"],
  "Otras políticas":["Other policies","Autres politiques","Weitere Richtlinien"],
  "Sin aciertos":["No hits yet","Aucune correspondance","Noch keine Treffer"],
