@@ -24,14 +24,17 @@ window.addEventListener('error',event=>errors.push(event.message));
  user={name:'Test',role:'admin',preferences:{}};
  let saved={version:1,sync:'editor',staged:{objects:[],rules:[]}};
  let rejectPreview=false,liveInventory,externalFailure=false,previewedPolicy;
- let interfaceNames=['lo','enp3s0'],interfaceRequests=0;
+ let interfaceNames=['lo','enp3s0'],interfaceRequests=0,dashboardRequests=0;
  api=async(op,args={})=>{
   if(op==='me')return {user};
   if(op==='interfaces'){interfaceRequests++;return {interfaces:[...interfaceNames]};}
   if(op==='state')return structuredClone(saved);
-  if(op==='dashboard')return {status:'ok',now:1,counts:{
-   filter:{input:{accept:'35',drop:'10'},forward:{drop:'5',reject:'0'}},nat:{output:{dnat:'4'},postrouting:{snat:'8'}}
-  }};
+  if(op==='dashboard'){
+   dashboardRequests++;
+   return {status:'ok',now:1,counts:{
+    filter:{input:{accept:'35',drop:'10'},forward:{drop:'5',reject:'0'}},nat:{output:{dnat:'4'},postrouting:{snat:'8'}}
+   }};
+  }
   if(op==='external_policy'){
    if(externalFailure)throw Error('Error de prueba al consultar nftables');
    return structuredClone(liveInventory);
@@ -207,11 +210,18 @@ window.addEventListener('error',event=>errors.push(event.message));
  liveInventory={nftables:saved.external.nftables,runfw_tables:saved.external.runfw_tables};
  tab='nat';await start();
  assert(page==='dashboard'&&$('h1').textContent==='Dashboard','Dashboard debe abrirse al iniciar sesión');
+ assert(dashboardRequests===1,'Al iniciar sesión debe haber una sola lectura');
+ render();
+ assert(dashboardRequests===1,'Redibujar el Dashboard no debe consultar contadores');
  await action('refresh');
+ assert(dashboardRequests===2,'Recargar debe consultar contadores');
  const totals=[...document.querySelectorAll('.dashboard-total strong')].map(el=>el.textContent);
  assert(totals.join(',')==='35,15,0,12','El Dashboard debe sumar por acción sin mezclar Filter y NAT');
  assert($('#dashboard-filter').closest('section').querySelector('progress.drop').value===10,'Faltan los aciertos por hook');
  assert($('#dashboard-nat').closest('section').querySelector('progress.dnat').value===4,'Faltan los aciertos de NAT');
+ await action('page','policy');
+ await action('page','dashboard');
+ assert(dashboardRequests===3,'Volver al Dashboard debe consultar contadores');
  await action('page','policy');
  assert(tab==='filter'&&$('.status').classList.contains('amber'),'Políticas debe abrir en Access Control');
  assert($('#explorer')&&$('[data-op="tab:external"]')&&!$('.external-table'),'Debe conservar el Explorer y abrir Access Control');

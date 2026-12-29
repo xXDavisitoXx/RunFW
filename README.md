@@ -112,7 +112,7 @@ Access Control agrupa las reglas en PREROUTING, INPUT, FORWARD, OUTPUT y POSTROU
 
 Se admiten objetos IP individuales, listas de direcciones o redes de una misma familia, servicios TCP/UDP/SCTP/DCCP y rangos de puertos, grupos IP y de servicios con miembros por referencia y grupos anidados, negación, interfaces, estados de conexión, accept, drop, reject, SNAT, DNAT, masquerade y redirect. El explorador permite buscar objetos por nombre, valor o Tags y consultar referencias.
 
-**Dashboard** es la pantalla inicial. Muestra los aciertos acumulados de las reglas activas de RunFW con contador, agrupados por hook y acción de filtrado o NAT. El botón **Recargar** actualiza la lectura. Los aciertos de una regla individual se consultan en **Políticas**.
+**Dashboard** es la pantalla inicial. Muestra los aciertos acumulados de las reglas activas de RunFW con contador, agrupados por hook y acción de filtrado o NAT. La lectura se actualiza al iniciar sesión, al pulsar **Dashboard** o al usar **Recargar** en esa pantalla. Los aciertos de una regla individual se consultan en **Políticas**.
 
 Al crear o editar cualquier objeto, el campo opcional **Tags** admite etiquetas separadas por comas, por ejemplo `producción, oficina, servidores`. Se eliminan los espacios sobrantes y los duplicados sin distinguir mayúsculas. Se permiten hasta 32 Tags de 40 caracteres por objeto. Aparecen junto al nombre y se pueden buscar en Objetos, Explorer y los selectores de objetos de reglas, grupos y logs. Se conservan al guardar, exportar e importar objetos.
 

@@ -65,6 +65,7 @@ const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
 let user,state,draft,page='dashboard',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
 let externalRequest,externalError='';
+let dashboardRequest,dashboardData,dashboardError;
 const collapsedChains={filter:new Set(),nat:new Set()};
 let preferenceTimer;
 function savePreferences(){if(!user)return;clearTimeout(preferenceTimer);preferenceTimer=setTimeout(()=>api('preferences',{preferences:user.preferences||{}}).catch(e=>notice(`No se guardaron las preferencias: ${e.message}`)),250)}
@@ -100,8 +101,10 @@ async function start(){
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
  page='dashboard';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
+ dashboardRequest=dashboardData=dashboardError=null;
  clearTimeout(logView.timer);Object.assign(logView,{rows:[],query:'',auto:false,updated:0,error:'',selected:''});
  try{await reload()}catch(e){stateError=e.message;render()}
+ if(user&&page==='dashboard')await loadDashboard();
 }
 async function reload(keepRuleEditor=false){
  state=await api('state');stateError='';draft=structuredClone((state.pending?state.pending.next:(state.staged||state.active))||blank());
@@ -203,6 +206,7 @@ function render(){
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
  else if(page==='objects')objects();
+ else if(page==='dashboard')renderDashboard();
  else loadPage(page).catch(e=>notice(e.message));
 }
 function explorerPanel(){
@@ -1181,16 +1185,27 @@ function dashboardContent({status,counts,now}){
  <div class="dashboard-charts">${dashboardChart('filter',filter)}${dashboardChart('nat',nat)}</div>
  <div class="row"><small>— indica que no hay contador. En NAT se cuenta el paquete que establece la traducción.</small><small>Última lectura ${esc(date(now))}</small></div>`;
 }
-async function loadDashboard(){
+function renderDashboard(){
  const view=$('#view');
- view.innerHTML='<div class="panel pad muted" role="status">Consultando contadores…</div>';
- const loading=view.firstElementChild;
- try{
-  const data=await api('dashboard');
-  if(loading.isConnected)view.innerHTML=dashboardContent(data);
- }catch(error){
-  if(loading.isConnected)view.innerHTML=`<section class="panel pad" role="status"><h2>No se pudieron consultar los contadores</h2><p class="muted">${esc(error.message)}</p></section>`;
+ if(dashboardError){
+  view.innerHTML=`<section class="panel pad" role="status"><h2>No se pudieron consultar los contadores</h2><p class="muted">${esc(dashboardError)}</p></section>`;
+ }else if(dashboardData){
+  view.innerHTML=dashboardContent(dashboardData);
+ }else{
+  view.innerHTML='<div class="panel pad muted" role="status">Consultando contadores…</div>';
  }
+}
+async function loadDashboard(){
+ const request=dashboardRequest=api('dashboard');
+ dashboardData=dashboardError=null;
+ renderDashboard();
+ try{
+  const data=await request;
+  if(request===dashboardRequest)dashboardData=data;
+ }catch(error){
+  if(request===dashboardRequest)dashboardError=error.message;
+ }
+ if(request===dashboardRequest&&user&&page==='dashboard')renderDashboard();
 }
 async function loadPage(id){
  if(id==='logs'){logsPanel();await fetchLogs();return}
@@ -1290,7 +1305,7 @@ async function action(op,arg){
  }
  if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
  if(op==='refresh'){if(['logs','history','dashboard','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
- if(op==='page'){logRule='';page=arg;render();return}
+ if(op==='page'){logRule='';page=arg;render();if(page==='dashboard')await loadDashboard();return}
  if(op==='sidebar'){sidebarCollapsed=!sidebarCollapsed;localStorage.runfwSidebarCollapsed=String(sidebarCollapsed);render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}
  if(op==='tab'){
