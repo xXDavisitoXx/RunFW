@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install static Linux toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build release binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --locked --release --target x86_64-unknown-linux-musl
+      - name: Package release
+        run: |
+          mkdir -p package/deploy
+          cp target/x86_64-unknown-linux-musl/release/runfw package/runfw
+          cp deploy/install-system.sh deploy/uninstall-system.sh deploy/runfw*.service deploy/runfw.target package/deploy/
+          tar -C package -czf runfw-linux-x86_64.tar.gz runfw deploy
+          sha256sum runfw-linux-x86_64.tar.gz > runfw-linux-x86_64.tar.gz.sha256
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            runfw-linux-x86_64.tar.gz runfw-linux-x86_64.tar.gz.sha256 \
+            --title "RunFW ${GITHUB_REF_NAME}" --generate-notes

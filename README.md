@@ -1,12 +1,28 @@
 # RunFW
 
-Consola HTTPS para administrar una tabla de nftables en Linux. Primera versión para laboratorio. El motor y el servidor están escritos en Rust seguro. El ejecutable incorpora HTML, CSS y JavaScript sin CDN. No se necesita un servidor de base de datos.
+Consola HTTPS para administrar una tabla de nftables en Linux. El motor y el servidor están escritos en Rust seguro. El ejecutable incorpora HTML, CSS y JavaScript sin CDN. No se necesita un servidor de base de datos.
 
 ## Arrancar con nftables
 
-Consulta la [guía de instalación](instalacion.md) para ver los requisitos, cómo volver a abrir la consola y cómo diagnosticar problemas de conexión.
+En Linux x86_64 con systemd, instala la última release publicada sin Rust ni compilador:
 
-En Linux con systemd, nftables, Cargo y un compilador C, detén cualquier instancia anterior de RunFW y ejecuta desde el repositorio con tu usuario habitual.
+```sh
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh
+```
+
+El script comprueba `sudo` (si no eres root), `nftables`, `journalctl`, el grupo `systemd-journal` y las herramientas de descarga; verifica la suma SHA-256 del paquete y configura los servicios. Si prefieres inspeccionarlo antes, descarga [install.sh](install.sh) y ejecútalo con `sh install.sh`. Una actualización con el mismo comando conserva la cuenta, el certificado y las políticas.
+
+Para desinstalar y borrar los datos de RunFW y sus tablas nftables propias:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install.sh | sh -s -- uninstall
+```
+
+También puedes ejecutar `sh install.sh uninstall` con el script descargado. La desinstalación elimina las cuentas y grupos que creó el instalador, pero conserva cuentas preexistentes y tablas nftables sin marca de propiedad RunFW. Haz una copia de las políticas y certificados que quieras conservar antes de desinstalar. Consulta la [guía de instalación](instalacion.md) para los requisitos y los detalles.
+
+### Instalación desde el código fuente
+
+Para desarrollo, en Linux con systemd, nftables, Cargo y un compilador C, detén cualquier instancia anterior de RunFW y ejecuta desde el repositorio con tu usuario habitual.
 
 ```sh
 sh deploy/start-local.sh

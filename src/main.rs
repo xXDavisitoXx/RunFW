@@ -31,6 +31,9 @@ fn now() -> u64 {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let mode = std::env::args().nth(1).unwrap_or("editor".into());
+    if mode == "cleanup" {
+        return engine::cleanup().await;
+    }
     if mode == "journal" {
         return journal::serve().await;
     }
@@ -56,6 +59,6 @@ async fn main() -> Result<()> {
     match mode.as_str() {
         "engine" | "restore" => engine::serve(&dir, &socket, mode == "restore").await,
         "editor" | "web" => web::serve(dir, if mode == "web" { Some(socket) } else { None }).await,
-        _ => Err("Uso: runfw [editor|web|engine|restore|journal]".into()),
+        _ => Err("Uso: runfw [editor|web|engine|restore|journal|cleanup]".into()),
     }
 }

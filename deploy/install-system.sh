@@ -13,7 +13,7 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --check ]; }; then
     echo "Uso: $0 [--check]" >&2
     exit 1
 fi
-for runfw_command in systemctl getent useradd groupadd nologin install cut mv rm cat sleep; do
+for runfw_command in systemctl getent useradd groupadd nologin install cut mv rm cat sleep mkdir; do
     if ! command -v "$runfw_command" >/dev/null 2>&1; then
         echo "Falta el comando de administración requerido: $runfw_command" >&2
         exit 1
@@ -35,14 +35,21 @@ if [ "${1:-}" = --check ]; then
     exit 0
 fi
 cd "$(dirname "$0")/.."
-if [ ! -x target/release/runfw ]; then
-    echo "Compila primero con tu usuario habitual: cargo build --locked --release" >&2
+runfw_binary=target/release/runfw
+if [ -x ./runfw ]; then
+    runfw_binary=./runfw
+fi
+if [ ! -x "$runfw_binary" ] || [ ! -f deploy/uninstall-system.sh ]; then
+    echo "Faltan el binario o los archivos de instalación de RunFW." >&2
     exit 1
 fi
+install -d -o root -g root -m 0700 /var/lib/runfw-install
+install -d -o root -g root -m 0755 /usr/local/libexec/runfw
 runfw_nologin=$(command -v nologin)
 for runfw_group in runfw runfw-journal; do
     if ! getent group "$runfw_group" >/dev/null; then
         groupadd --system "$runfw_group"
+        echo "$runfw_group" >> /var/lib/runfw-install/groups
     fi
 done
 for runfw_account in runfw-engine runfw-web runfw-journal; do
@@ -53,6 +60,7 @@ for runfw_account in runfw-engine runfw-web runfw-journal; do
     if ! getent passwd "$runfw_account" >/dev/null; then
         useradd --system --gid "$runfw_group" --no-create-home \
             --home-dir /nonexistent --shell "$runfw_nologin" "$runfw_account"
+        echo "$runfw_account" >> /var/lib/runfw-install/users
     else
         # No reutilizar silenciosamente una cuenta interactiva o con otro grupo.
         runfw_shell=$(getent passwd "$runfw_account" | cut -d: -f7)
@@ -72,8 +80,9 @@ install -d -o root -g root -m 0755 /usr/local/bin
 runfw_staged=/usr/local/bin/.runfw-install.$$
 trap 'rm -f "$runfw_staged"' EXIT
 trap 'exit 1' HUP INT TERM
-install -o root -g root -m 0755 target/release/runfw "$runfw_staged"
+install -o root -g root -m 0755 "$runfw_binary" "$runfw_staged"
 mv -fT "$runfw_staged" /usr/local/bin/runfw
+install -o root -g root -m 0755 deploy/uninstall-system.sh /usr/local/libexec/runfw/uninstall.sh
 install -o root -g root -m 0644 deploy/runfw-engine.service \
     deploy/runfw-restore.service deploy/runfw-web.service \
     deploy/runfw-journal.service deploy/runfw.target /etc/systemd/system/

@@ -288,6 +288,28 @@ fn ownership_chain(chain: &Value) -> bool {
     })
 }
 
+fn is_owned_table(live: &Value) -> Result<bool> {
+    Ok(rows(live)?.iter().any(|row| ownership_chain(&row["chain"])))
+}
+
+/// Remove only tables carrying RunFW's ownership chain. This command runs
+/// after the services have stopped, before their state and binary are removed.
+pub async fn cleanup() -> Result<()> {
+    for table in [DEFAULT_TABLE, ALTERNATE_TABLE] {
+        let Some(live) = current(table).await? else { continue };
+        if !is_owned_table(&live)? {
+            continue;
+        }
+        let data = serde_json::to_vec(&json!({"nftables": [delete_table(table)]}))?;
+        nft(&["-j", "-c", "-f", "-"], data.clone()).await?;
+        // Check ownership again immediately before deleting the live table.
+        let Some(latest) = current(table).await? else { continue };
+        ensure(latest == live, "La tabla nftables cambió durante la desinstalación")?;
+        nft(&["-j", "-f", "-"], data).await?;
+    }
+    Ok(())
+}
+
 async fn discover(managed_table: Option<&str>, template: Option<&Policy>) -> Result<Value> {
     let mut value = nft(&["-s", "-a", "-j", "list", "ruleset"], vec![]).await?;
     let rows = value["nftables"]
@@ -886,6 +908,20 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_requires_a_runfw_ownership_chain() {
+        let owned = json!({"nftables": [
+            {"table": {"family": "inet", "name": "runfw"}},
+            {"chain": {"family": "inet", "table": "runfw", "name": "runfw-restore-42"}}
+        ]});
+        assert!(is_owned_table(&owned).unwrap());
+        let foreign = json!({"nftables": [
+            {"table": {"family": "inet", "name": "runfw"}},
+            {"chain": {"family": "inet", "table": "runfw", "name": "input", "hook": "input"}}
+        ]});
+        assert!(!is_owned_table(&foreign).unwrap());
+    }
 
     #[test]
     fn dashboard_groups_live_rule_counters_by_type_hook_and_action() {
