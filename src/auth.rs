@@ -24,7 +24,7 @@ pub struct User {
 impl User {
     pub fn allows(&self, op: &str) -> bool {
         match op {
-            "state" | "interfaces" | "external_policy" | "preview" | "me" | "logout" | "preferences" => true,
+            "dashboard" | "state" | "interfaces" | "external_policy" | "preview" | "me" | "logout" | "preferences" => true,
             "logs" | "history" => self.role != "viewer",
             "update" | "discard" => matches!(self.role.as_str(), "admin" | "operator" | "editor"),
             "apply" | "revert" | "confirm" | "cancel" => {

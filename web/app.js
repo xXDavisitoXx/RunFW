@@ -1,7 +1,7 @@
 
 'use strict';
 const $=s=>document.querySelector(s), root=$('#root'), dlg=$('#dialog');
-const paths={monitor:'M3 4h18v13H3zM12 17v4M8 21h8M6 11h3l2-4 3 6 2-2h2',
+const paths={dashboard:'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z',monitor:'M3 4h18v13H3zM12 17v4M8 21h8M6 11h3l2-4 3 6 2-2h2',
  shield:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6L12 2ZM7 12h3l2-4 2 8 2-4h2',
  policy:'M4 3h16v18H4zM8 8h8M8 12h8M8 16h4',objects:'m12 2 9 5-9 5-9-5 9-5ZM3 7v10l9 5 9-5V7M12 12v10',
  logs:'M3 19V5m0 14h18M6 13l4-4 4 5 7-8',history:'M3 11a9 9 0 1 1 2 7M3 4v7h6m3-4v5l3 2',
@@ -42,7 +42,7 @@ const protocolLabels=Object.fromEntries([...portProtocols,...networkProtocols].m
 const empty=(title,text,k='policy')=>`<div class="empty">${icon(k)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p></div>`;
 const brand=`<div class="brand">${icon('shield')}<span>RunFW</span></div>`;
 const theme=()=>mini('theme',document.documentElement.classList.contains('dark')?'sun':'moon','Cambiar tema');
-const pages={monitor:'Monitor',policy:'Políticas',objects:'Objetos',logs:'Logs',history:'Historial',settings:'Ajustes'};
+const pages={dashboard:'Dashboard',policy:'Políticas',objects:'Objetos',logs:'Logs',history:'Historial',settings:'Ajustes'};
 const search=(id,ph)=>`<input type="search" data-filter="${id}" placeholder="${ph}" aria-label="${ph}">`;
 const date=t=>new Date(t*1000).toLocaleString('es-ES');
 const table=(fields,rows,id='')=>{
@@ -63,7 +63,7 @@ const table=(fields,rows,id='')=>{
 };
 const blank=()=>({objects:[],rules:[]});
 const managedWebRule=r=>r?.id==='runfw-web-access';
-let user,state,draft,page='policy',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
+let user,state,draft,page='dashboard',tab='filter',explorer=false,sidebarCollapsed=localStorage.runfwSidebarCollapsed==='true',timer,selected='',logRule='',dirty=false,ruleEditor,externalInventory,importReview=false,draggedRuleId='',stateError='';
 let externalRequest,externalError='';
 const collapsedChains={filter:new Set(),nat:new Set()};
 let preferenceTimer;
@@ -99,7 +99,7 @@ async function start(){
  if(!user)return gate(me.setup);
  user.preferences=user.preferences||{};
  if(user.preferences.theme)document.documentElement.classList.toggle('dark',user.preferences.theme==='dark');
- page='policy';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
+ page='dashboard';tab='filter';selected='';logRule='';dirty=false;ruleEditor=null;state=null;draft=blank();
  clearTimeout(logView.timer);Object.assign(logView,{rows:[],query:'',auto:false,updated:0,error:'',selected:''});
  try{await reload()}catch(e){stateError=e.message;render()}
 }
@@ -188,7 +188,7 @@ function render(){
  const detail=state?.sync_detail||stateError;
  const statusStyle=sync==='error'?'red':sync==='ok'&&!reviewing?'green':'amber';
  const waiting=state?.pending;
- root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?'Expandir barra lateral':'Reducir barra lateral')}</div><small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='monitor'?user.role==='admin'&&state?.sync!=='editor':id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
+ root.innerHTML=`<div class="shell${sidebarCollapsed?' sidebar-collapsed':''}"><aside><div class="sidebar-top">${brand}${button('sidebar','', 'panel','','',sidebarCollapsed?'Expandir barra lateral':'Reducir barra lateral')}</div><small>ADMINISTRACIÓN</small>${Object.entries(pages).filter(([id])=>id==='settings'?user.role==='admin':!['logs','history'].includes(id)||user.role!=='viewer').map(([id,label])=>button('page:'+id,label,id,page===id?'active':'')).join('')}
  <div class="profile flex"><div class="avatar">${esc(user.name[0].toUpperCase())}</div><div><strong>${esc(user.name)}</strong>${esc(user.role)}</div>${mini('logout','exit','Cerrar sesión')}</div></aside>
  <section><header class="row"><div class="flex">${icon('service')}<strong>${esc(location.hostname)}</strong></div><div class="flex"><span class="status ${statusStyle}" title="${esc(detail||status)}">${status}</span>${mini('refresh','refresh','Recargar')}${theme()}</div></header>
  <div class="content">
@@ -198,7 +198,7 @@ function render(){
  ${state&&sync==='drift'?`<div class="banner warning"><strong>La consola está conectada.</strong> La tabla inet ${esc(state.managed_table||'runfw')} tiene cambios externos. Revisa el firewall antes de aplicar cambios.</div>`:''}
  ${page==='policy'&&reviewing?`<div class="banner"><strong>Políticas existentes de nftables.</strong> Las reglas detectadas están en naranja y las de la plantilla en verde. Las reglas que no se pueden importar se marcan «Encontrada existente».</div>`:''}
  ${page==='policy'&&state?.discovery_detail?`<div class="banner warning"><strong>No se pudo consultar la política existente.</strong> ${esc(state.discovery_detail)}</div>`:''}
- <div class="row"><div><h1>${pages[page]}</h1><small>${dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
+ <div class="row"><div><h1>${pages[page]}</h1><small>${page==='dashboard'?'Aciertos acumulados de las reglas activas':dirty?'Borrador sin guardar':state?.staged?'Actualización pendiente':waiting?'Esperando confirmación':'Sin cambios pendientes'}</small></div>
  ${['policy','objects'].includes(page)?`<div class="actions">${page==='policy'?button('defaultPolicy','Defecto','refresh','',!edit()||!state?.default_policy):''}${button('discard','Descartar','trash','',!edit()||!dirty)}${button('revert','Revert','back','',!canApply()||!state?.can_revert||dirty||!!waiting||sync!=='ok')}${button('update','Guardar política','save','',!edit()||!dirty)}${button('apply','Apply','apply','primary',!canApply()||!state?.staged||dirty||!!waiting||sync!=='ok')}</div>`:''}</div>
  <div id="view" class="stack"></div></div></section></div>`;
  if(page==='policy')policy();
@@ -1138,21 +1138,64 @@ async function fetchLogs(){
  finally{if(request===logView.request){logView.busy=false;if(page==='logs'&&user){logsPanel();scheduleLogs()}}}
 }
 
+const dashboardActions={
+ filter:{accept:'Accept',drop:'Drop',reject:'Reject'},
+ nat:{dnat:'DNAT',snat:'SNAT',masquerade:'Masquerade',redirect:'Redirect'}
+};
+const packetFormat=new Intl.NumberFormat('es-ES');
+function dashboardChart(kind,counts){
+ const title=kind==='filter'?'Filter por hook':'NAT por hook';
+ const actions=Object.entries(dashboardActions[kind]);
+ const hooks=Object.keys(chainInfo).filter(hook=>kind==='filter'||natActions[hook]);
+ const max=Math.max(1,...Object.values(counts).flatMap(Object.values).map(Number));
+ return `<section class="panel dashboard-chart" aria-labelledby="dashboard-${kind}">
+ <div class="bar"><h2 id="dashboard-${kind}">${title}</h2></div>
+ <div class="dashboard-scroll"><table aria-labelledby="dashboard-${kind}"><thead><tr><th scope="col">Hook</th>${actions.map(([key,label])=>`<th scope="col"><span class="dashboard-action ${key}">${label}</span></th>`).join('')}</tr></thead>
+ <tbody>${hooks.map(hook=>`<tr><th scope="row" title="${chainInfo[hook]}">${hook.toUpperCase()}</th>${actions.map(([key])=>{
+  const count=counts[hook]?.[key];
+  if(count===undefined)return '<td><span class="muted" aria-label="Sin contador">—</span></td>';
+  const total=packetFormat.format(BigInt(count));
+  return `<td><span class="dashboard-count" title="${total}">${total}</span><progress aria-hidden="true" class="${key}" value="${Number(count)}" max="${max}"></progress></td>`;
+ }).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+}
+function dashboardContent({status,counts,now}){
+ const openPolicy=button('page:policy','Abrir Políticas','policy');
+ if(status==='editor'||status==='unapplied'){
+  return `<section class="panel dashboard-empty">${status==='editor'
+   ?empty('Editor local','Los contadores están disponibles con el motor de RunFW conectado.','dashboard')
+   :empty('Sin política aplicada','Aplica una política para ver los aciertos por hook.','dashboard')}${openPolicy}</section>`;
+ }
+ const {filter,nat}=counts;
+ const totals={accept:null,drop:null,reject:null,nat:null};
+ for(const actions of Object.values(filter)){
+  for(const [action,count] of Object.entries(actions))totals[action]=(totals[action]??0n)+BigInt(count);
+ }
+ for(const actions of Object.values(nat)){
+  for(const count of Object.values(actions))totals.nat=(totals.nat??0n)+BigInt(count);
+ }
+ const hasCounters=Object.keys(filter).length||Object.keys(nat).length;
+ return `<div class="dashboard-totals">${Object.entries({...dashboardActions.filter,nat:'NAT'}).map(([key,label])=>
+  `<section class="panel dashboard-total"><h2 class="dashboard-action ${key}">${label}</h2><strong>${totals[key]===null?'—':packetFormat.format(totals[key])}</strong><small>paquetes</small></section>`
+ ).join('')}</div>
+ ${hasCounters?'':'<p class="banner">La política activa no tiene reglas con contador de aciertos.</p>'}
+ <div class="dashboard-charts">${dashboardChart('filter',filter)}${dashboardChart('nat',nat)}</div>
+ <div class="row"><small>— indica que no hay contador. En NAT se cuenta el paquete que establece la traducción.</small><small>Última lectura ${esc(date(now))}</small></div>`;
+}
+async function loadDashboard(){
+ const view=$('#view');
+ view.innerHTML='<div class="panel pad muted" role="status">Consultando contadores…</div>';
+ const loading=view.firstElementChild;
+ try{
+  const data=await api('dashboard');
+  if(loading.isConnected)view.innerHTML=dashboardContent(data);
+ }catch(error){
+  if(loading.isConnected)view.innerHTML=`<section class="panel pad" role="status"><h2>No se pudieron consultar los contadores</h2><p class="muted">${esc(error.message)}</p></section>`;
+ }
+}
 async function loadPage(id){
  if(id==='logs'){logsPanel();await fetchLogs();return}
+ if(id==='dashboard'){await loadDashboard();return}
  const data=await api(id);if(page!==id)return;
- if(id==='monitor'){
-  const tables=data.tables.filter(v=>v.table).map(v=>`<tr><td>${esc(v.table.family)}</td><td>${esc(v.table.name)}</td><td>${v.table.family==='inet'&&v.table.name===data.managed_table?'RunFW':'Externa'}</td></tr>`).join('');
-  const counts=(data.table||[]).filter(v=>v.rule).map(v=>{
-   const counter=v.rule.expr.find(e=>e.counter)?.counter;
-   if(!counter)return '';
-   const name=(state.pending?state.pending.next:state.active)?.rules.find(r=>'runfw-'+r.id===v.rule.comment)?.name;
-   return `<tr><td>${esc(v.rule.chain)}</td><td>${esc(name||v.rule.comment)}</td><td>${esc(counter.packets)}</td><td>${esc(counter.bytes)}</td></tr>`
-  }).join('');
-  $('#view').innerHTML=`<section class="panel"><div class="bar"><h2>Contadores de la tabla gestionada</h2></div>${table(['Cadena','Regla','Paquetes','Bytes'],counts)}${counts?'':empty('Sin contadores','Se muestran al aplicar reglas.')}</section>
-  <section class="panel"><div class="bar"><h2>Tablas del kernel</h2></div>${table(['Familia','Tabla','Gestión'],tables)}</section>
-  <details class="panel pad"><summary>JSON activo${data.managed_table?' de inet '+esc(data.managed_table):''}</summary><pre>${esc(JSON.stringify(data.table,null,2))}</pre></details>`;return
- }
  if(id==='history'){
   const rows=data.map(([ts,actor,event])=>`<tr><td>${date(ts)}</td><td>${esc(actor)}</td><td>${esc(event)}</td></tr>`).join('');
   $('#view').innerHTML=`<section class="panel"><div class="bar row"><h3>Últimos cambios de política</h3>${search('events','Filtrar eventos…')}</div>
@@ -1246,7 +1289,7 @@ async function action(op,arg){
   logResults();return;
  }
  if(op==='logout'){if((dirty||ruleEditor&&edit())&&!confirm('Se perderá el borrador local. ¿Cerrar sesión?'))return;await api(op);dirty=false;ruleEditor=null;location.reload();return}
- if(op==='refresh'){if(['logs','history','monitor','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
+ if(op==='refresh'){if(['logs','history','dashboard','settings'].includes(page)){await loadPage(page);return}if(!(dirty||ruleEditor&&edit())||confirm('¿Descartar el borrador local y recargar?'))await reload();return}
  if(op==='page'){logRule='';page=arg;render();return}
  if(op==='sidebar'){sidebarCollapsed=!sidebarCollapsed;localStorage.runfwSidebarCollapsed=String(sidebarCollapsed);render();return}
  if(op==='ruleLogs'){logRule=selected;page='logs';render();return}

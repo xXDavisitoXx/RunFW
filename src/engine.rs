@@ -207,6 +207,39 @@ fn has_table(rows: &[Value], table: &str) -> bool {
     rows.iter().any(|r| r["table"]["family"] == "inet" && r["table"]["name"] == table)
 }
 
+fn dashboard_counts(table: &Value) -> Result<Value> {
+    let rows = rows(table)?;
+    let chains: HashMap<_, _> = rows.iter().filter_map(|row| {
+        let chain = row.get("chain")?;
+        Some((chain["name"].as_str()?, (chain["type"].as_str()?, chain["hook"].as_str()?)))
+    }).collect();
+    let mut counts = HashMap::<_, u128>::new();
+    for row in rows {
+        let Some(rule) = row.get("rule") else { continue };
+        let Some(&(kind, hook)) = rule["chain"].as_str().and_then(|name| chains.get(name)) else { continue };
+        if !rule["comment"].as_str().is_some_and(|comment| comment.starts_with("runfw-")) {
+            continue;
+        }
+        let Some(expr) = rule["expr"].as_array() else { continue };
+        let Some(action) = expr.last().and_then(Value::as_object).and_then(|stmt| stmt.keys().next()) else { continue };
+        if !matches!(
+            (kind, action.as_str()),
+            ("filter", "accept" | "drop" | "reject") | ("nat", "dnat" | "snat" | "masquerade" | "redirect")
+        ) {
+            continue;
+        }
+        if let Some(packets) = expr.iter().find_map(|stmt| stmt["counter"]["packets"].as_u64()) {
+            *counts.entry((kind, hook, action)).or_default() += u128::from(packets);
+        }
+    }
+
+    let mut result = json!({"filter": {}, "nat": {}});
+    for ((kind, hook, action), packets) in counts {
+        result[kind][hook][action.as_str()] = json!(packets.to_string());
+    }
+    Ok(result)
+}
+
 async fn current(table: &str) -> Result<Option<Value>> {
     let tables = nft(&["-j", "list", "tables"], vec![]).await?;
     if !has_table(rows(&tables)?, table) {
@@ -581,6 +614,17 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
         }
         return Ok(json!({}));
     }
+    if c.op == "dashboard" {
+        if !live {
+            return Ok(json!({"status":"editor"}));
+        }
+        let applied = s.pending.as_ref().map_or_else(|| s.active.is_some(), |p| p.next.is_some());
+        if !applied {
+            return Ok(json!({"status":"unapplied"}));
+        }
+        let table = nft(&["-j", "list", "table", "inet", s.table()], vec![]).await?;
+        return Ok(json!({"status":"ok","counts":dashboard_counts(&table)?,"now":now()}));
+    }
     if c.op == "monitor" {
         ensure(live, "Solo disponible con el motor conectado")?;
         let tables = nft(&["-j", "list", "tables"], vec![]).await?;
@@ -831,6 +875,27 @@ pub async fn serve(dir: &Path, socket: &Path, restore: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_groups_live_rule_counters_by_type_hook_and_action() {
+        let table = json!({"nftables":[
+            {"chain":{"name":"input","type":"filter","hook":"input","policy":"drop"}},
+            {"chain":{"name":"output","type":"filter","hook":"output"}},
+            {"chain":{"name":"output_nat","type":"nat","hook":"output"}},
+            {"rule":{"chain":"input","comment":"runfw-one","expr":[{"counter":{"packets":u64::MAX}},{"drop":null}]}},
+            {"rule":{"chain":"input","comment":"runfw-two","expr":[{"counter":{"packets":5}},{"drop":null}]}},
+            {"rule":{"chain":"input","comment":"runfw-three","expr":[{"counter":{"packets":0}},{"reject":null}]}},
+            {"rule":{"chain":"input","comment":"runfw-four","expr":[{"accept":null}]}},
+            {"rule":{"chain":"input","comment":"unmanaged","expr":[{"counter":{"packets":9}},{"accept":null}]}},
+            {"rule":{"chain":"output","comment":"runfw-five","expr":[{"counter":{"packets":8}},{"accept":null}]}},
+            {"rule":{"chain":"output_nat","comment":"runfw-six","expr":[{"log":{"prefix":"RunFW:six:redirect "}}]}},
+            {"rule":{"chain":"output_nat","comment":"runfw-six","expr":[{"counter":{"packets":2}},{"redirect":{"port":8080}}]}}
+        ]});
+        assert_eq!(dashboard_counts(&table).unwrap(), json!({
+            "filter": {"input":{"drop":"18446744073709551620","reject":"0"}, "output":{"accept":"8"}},
+            "nat": {"output":{"redirect":"2"}}
+        }));
+    }
 
     #[test]
     fn applying_policy_keeps_matching_rule_counters() {
