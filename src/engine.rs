@@ -214,6 +214,7 @@ fn dashboard_counts(table: &Value) -> Result<Value> {
         Some((chain["name"].as_str()?, (chain["type"].as_str()?, chain["hook"].as_str()?)))
     }).collect();
     let mut counts = HashMap::<_, u128>::new();
+    let mut policies = vec![];
     for row in rows {
         let Some(rule) = row.get("rule") else { continue };
         let Some(&(kind, hook)) = rule["chain"].as_str().and_then(|name| chains.get(name)) else { continue };
@@ -230,10 +231,11 @@ fn dashboard_counts(table: &Value) -> Result<Value> {
         }
         if let Some(packets) = expr.iter().find_map(|stmt| stmt["counter"]["packets"].as_u64()) {
             *counts.entry((kind, hook, action)).or_default() += u128::from(packets);
+            policies.push(json!({"id":rule["comment"].as_str().unwrap().trim_start_matches("runfw-"),"packets":packets.to_string()}));
         }
     }
 
-    let mut result = json!({"filter": {}, "nat": {}});
+    let mut result = json!({"filter": {}, "nat": {}, "policies":policies});
     for ((kind, hook, action), packets) in counts {
         result[kind][hook][action.as_str()] = json!(packets.to_string());
     }
@@ -623,7 +625,16 @@ async fn dispatch(db: &mut Connection, c: Command, live: bool) -> Result<Value> 
             return Ok(json!({"status":"unapplied"}));
         }
         let table = nft(&["-j", "list", "table", "inet", s.table()], vec![]).await?;
-        return Ok(json!({"status":"ok","counts":dashboard_counts(&table)?,"now":now()}));
+        let policy = s.pending.as_ref().map_or(s.active.as_ref(), |p| p.next.as_ref());
+        let names = serde_json::to_value(policy)?;
+        let mut counts = dashboard_counts(&table)?;
+        for entry in counts["policies"].as_array_mut().unwrap() {
+            entry["name"] = names["rules"].as_array().and_then(|rules|
+                rules.iter().find(|rule| rule["id"] == entry["id"])
+            ).map(|rule| rule["name"].clone()).unwrap_or_else(|| entry["id"].clone());
+        }
+        let timestamp = now();
+        return Ok(json!({"status":"ok","counts":counts,"now":timestamp}));
     }
     if c.op == "monitor" {
         ensure(live, "Solo disponible con el motor conectado")?;
@@ -893,7 +904,14 @@ mod tests {
         ]});
         assert_eq!(dashboard_counts(&table).unwrap(), json!({
             "filter": {"input":{"drop":"18446744073709551620","reject":"0"}, "output":{"accept":"8"}},
-            "nat": {"output":{"redirect":"2"}}
+            "nat": {"output":{"redirect":"2"}},
+            "policies":[
+                {"id":"one","packets":u64::MAX.to_string()},
+                {"id":"two","packets":"5"},
+                {"id":"three","packets":"0"},
+                {"id":"five","packets":"8"},
+                {"id":"six","packets":"2"}
+            ]
         }));
     }
 

@@ -4,6 +4,11 @@ const languageNames=Object.freeze({es:'Español',en:'English',fr:'Français',de:
 
 // Each entry supplies the English, French and German versions of a Spanish message.
 const translations={
+ "Periodo":["Period","Période","Zeitraum"],
+ "Políticas por aciertos":["Policies by hits","Politiques par correspondances","Richtlinien nach Treffern"],
+ "Otras políticas":["Other policies","Autres politiques","Weitere Richtlinien"],
+ "Sin aciertos":["No hits yet","Aucune correspondance","Noch keine Treffer"],
+ "Los gráficos aparecerán cuando las reglas registren paquetes.":["Charts appear when rules record packets.","Les graphiques apparaissent lorsque les règles comptabilisent des paquets.","Die Diagramme erscheinen, sobald Regeln Pakete zählen."],
  "(no disponible)":["(unavailable)","(indisponible)","(nicht verfügbar)"],
  "Abre la nueva dirección y confirma el cambio en Ajustes. Si la dirección está ocupada se conservará la anterior. Al elegir * se escuchará en todas las redes.":["Open the new address and confirm the change in Settings. If the address is in use, the previous one is kept. Choose * to listen on all networks.","Ouvrez la nouvelle adresse et confirmez la modification dans Paramètres. Si elle est occupée, l’ancienne adresse est conservée. Choisissez * pour écouter sur tous les réseaux.","Öffnen Sie die neue Adresse und bestätigen Sie die Änderung in den Einstellungen. Ist die Adresse belegt, bleibt die alte erhalten. Mit * lauscht RunFW auf allen Netzwerken."],
  "Abre {0} y confirma en Ajustes antes de {1}.":["Open {0} and confirm in Settings before {1}.","Ouvrez {0} et confirmez dans Paramètres avant {1}.","Öffnen Sie {0} und bestätigen Sie vor {1} in den Einstellungen."],
