@@ -230,7 +230,7 @@ window.addEventListener('error',event=>errors.push(event.message));
  const grouped=dashboardSectors({policies:Array.from({length:9},(_,i)=>({id:String(i),kind:'nat',packets:String(i+1)})).concat({id:'filter',kind:'filter',packets:'1000'})},'nat');
  assert(grouped.length===8&&grouped[7].name===t("Otras políticas")&&grouped[7].packets===3n,'NAT debe agrupar sus políticas restantes sin incluir Access Control');
  const emptyNat=document.createElement('div');
- emptyNat.innerHTML=dashboardDistribution({policies:[{id:'filter',kind:'filter',packets:'5'},{id:'nat',kind:'nat',packets:'0'}]});
+ emptyNat.innerHTML=['filter','nat'].map(kind=>dashboardDistribution({policies:[{id:'filter',kind:'filter',packets:'5'},{id:'nat',kind:'nat',packets:'0'}]},kind)).join('');
  assert(emptyNat.querySelector('#policy-sectors-filter')&&!emptyNat.querySelector('#policy-sectors-nat')&&emptyNat.textContent.includes(t("Sin aciertos")),'NAT sin aciertos debe mostrar su estado vacío');
  await action('page','policy');
  await action('page','dashboard');

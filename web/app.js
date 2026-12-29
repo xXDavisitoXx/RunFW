@@ -1194,8 +1194,7 @@ function dashboardSectors(counts,kind){
  if(policies.length>7)sectors.push({name:t("Otras políticas"),packets:policies.slice(7).reduce((sum,rule)=>sum+BigInt(rule.packets),0n)});
  return sectors;
 }
-function dashboardDistribution(counts){
- return `<div class="dashboard-charts">${['filter','nat'].map(kind=>{
+function dashboardDistribution(counts,kind){
  const title=kind==='filter'?t("Access Control por aciertos"):t("NAT por aciertos");
  const sectors=dashboardSectors(counts,kind);
  const total=sectors.reduce((sum,rule)=>sum+rule.packets,0n);
@@ -1203,7 +1202,6 @@ function dashboardDistribution(counts){
  const legend=sectors.map((rule,i)=>`<li><span class="sector-color sector-${i}"></span><span class="sector-name" title="${esc(rule.name)}">${esc(rule.name)}</span><strong>${formatPackets(rule.packets)}</strong><small>${new Intl.NumberFormat(locale,{maximumFractionDigits:2}).format(share(rule.packets))}%</small></li>`).join('');
  return `<section class="panel"><div class="bar"><h2>${title}</h2></div>
  ${total?`<div class="dashboard-sectors pad"><canvas id="policy-sectors-${kind}" width="480" height="480" role="img" aria-label="${esc(title)}"></canvas><ul class="sector-legend">${legend}</ul></div>`:empty(t("Sin aciertos"),t("Los gráficos aparecerán cuando las reglas registren paquetes."),'dashboard')}</section>`;
- }).join('')}</div>`;
 }
 function drawPolicySectors(){
  for(const kind of ['filter','nat']){
@@ -1241,8 +1239,8 @@ function dashboardContent({status,counts,now}){
   `<section class="panel dashboard-total"><h2 class="dashboard-action ${key}">${label}</h2><strong>${totals[key]===null?'—':formatPackets(totals[key])}</strong><small>${t("paquetes")}</small></section>`
  ).join('')}</div>
  ${hasCounters?'':`<p class="banner">${t("La política activa no tiene reglas con contador de aciertos.")}</p>`}
- <div class="dashboard-charts">${dashboardChart('filter',filter)}${dashboardChart('nat',nat)}</div>
- ${dashboardDistribution(counts)}
+ <div class="dashboard-charts">${dashboardChart('filter',filter)}${dashboardDistribution(counts,'filter')}</div>
+ <div class="dashboard-charts">${dashboardChart('nat',nat)}${dashboardDistribution(counts,'nat')}</div>
  <div class="row"><small>${t("— indica que no hay contador. En NAT se cuenta el paquete que establece la traducción.")}</small><small>${t("Última lectura {0}",esc(date(now)))}</small></div>`;
 }
 function renderDashboard(){
