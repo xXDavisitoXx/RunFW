@@ -20,15 +20,15 @@ curl -fsSL https://raw.githubusercontent.com/xXDavisitoXx/RunFW/main/install-run
 
 También puedes ejecutar `sh install-runfw.sh uninstall` con el script descargado. La desinstalación elimina las cuentas y grupos que creó el instalador, pero conserva cuentas preexistentes y tablas nftables sin marca de propiedad RunFW. Haz una copia de las políticas y certificados que quieras conservar antes de desinstalar. Consulta la [guía de instalación](instalacion.md) para los requisitos y los detalles.
 
-### Instalación desde el código fuente
+### Probar antes de publicar una release
 
-Para desarrollo, en Linux con systemd, nftables, Cargo y un compilador C, detén cualquier instancia anterior de RunFW y ejecuta desde el repositorio con tu usuario habitual.
+Con el binario ya compilado en `target/release/runfw`, ejecuta desde la raíz del repositorio:
 
 ```sh
-sh deploy/start-local.sh
+sh install-runfw.sh --local
 ```
 
-El script comprueba el acceso a `sudo` antes de compilar e instala el motor, la web y el lector del journal con cuentas de servicio propias sin login. Habilita `runfw.target` para arrancarlos con el equipo y muestra el token del primer administrador en la terminal y el comando para consultar la huella HTTPS. Abre [https://127.0.0.1:8443](https://127.0.0.1:8443) en el navegador; los servicios siguen activos al cerrar la terminal. Para reiniciar los tres procesos, usa `sudo systemctl restart runfw.target`.
+`--local` usa el mismo instalador de servicios sin descargar ni compilar. Para compilar automáticamente durante el desarrollo puedes usar `sh deploy/start-local.sh`. El instalador solicita `sudo`, configura las cuentas y servicios y muestra el token inicial. Abre [https://127.0.0.1:8443](https://127.0.0.1:8443) en el navegador. Para reiniciar los tres procesos, usa `sudo systemctl restart runfw.target`.
 
 La consola instalada guarda su cuenta y certificado en `/var/lib/runfw-web`; el motor usa `/var/lib/runfw-engine` para su política. Una instalación anterior que usase `.runfw/web.db` requiere el traslado descrito en la [guía de instalación](instalacion.md#trasladar-la-consola-local-anterior). Las políticas del editor local usan una base aparte. El modo web escucha inicialmente en todas las interfaces. Consulta [HTTPS y acceso inicial](#https-y-acceso-inicial) para configurar la dirección de gestión.
 

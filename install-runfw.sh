@@ -6,7 +6,8 @@ RELEASE_BASE=https://github.com/xXDavisitoXx/RunFW/releases/latest/download
 case "${1:-install}" in
     install|--install) [ "$#" -le 1 ] || exit 2; runfw_action=install ;;
     uninstall|--uninstall) [ "$#" -le 1 ] || exit 2; runfw_action=uninstall ;;
-    *) echo "Uso: sh install-runfw.sh [install|uninstall]" >&2; exit 2 ;;
+    --local) [ "$#" -le 1 ] || exit 2; runfw_action=local ;;
+    *) echo "Uso: sh install-runfw.sh [install|uninstall|--local]" >&2; exit 2 ;;
 esac
 
 if [ "$(uname -s)" != Linux ]; then
@@ -37,6 +38,17 @@ if [ "$runfw_action" = uninstall ]; then
         exit 1
     fi
     runfw_as_root sh /usr/local/libexec/runfw/uninstall.sh
+    exit
+fi
+
+if [ "$runfw_action" = local ]; then
+    runfw_repo=$(CDPATH= cd "$(dirname "$0")" && pwd)
+    if [ ! -x "$runfw_repo/target/release/runfw" ]; then
+        echo "Falta target/release/runfw. Compílalo desde el repositorio antes de probar --local." >&2
+        exit 1
+    fi
+    echo "Instalando el binario local $runfw_repo/target/release/runfw"
+    runfw_as_root sh "$runfw_repo/deploy/install-system.sh"
     exit
 fi
 

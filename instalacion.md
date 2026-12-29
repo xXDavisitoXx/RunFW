@@ -27,13 +27,19 @@ El desinstalador se guarda en `/usr/local/libexec/runfw/uninstall.sh`, por lo qu
 
 ### Instalación desde el código fuente
 
-Con Rust, Cargo y un compilador C (`cc`), desde la raíz del repositorio ejecuta:
+Si ya existe `target/release/runfw`, desde la raíz del repositorio ejecuta el mismo instalador en modo local:
+
+```sh
+sh install-runfw.sh --local
+```
+
+Este modo solicita `sudo` y usa el binario compilado sin descargar ni compilar. Si necesitas compilarlo primero, con Rust, Cargo y un compilador C (`cc`) ejecuta:
 
 ```sh
 sh deploy/start-local.sh
 ```
 
-También puedes ejecutar `sh start-local.sh` desde `deploy`. Puedes revisar los scripts [start-local.sh](deploy/start-local.sh) e [install-system.sh](deploy/install-system.sh) antes de ejecutarlos. La instalación no requiere Python.
+`start-local.sh` es la opción de desarrollo que compila antes de instalar. También puedes ejecutarlo desde `deploy`. Puedes revisar [start-local.sh](deploy/start-local.sh) e [install-system.sh](deploy/install-system.sh). La instalación no requiere Python.
 
 Este método de desarrollo comprueba los requisitos y solicita sudo antes de compilar. Compila con `cargo build --locked --release` como tu usuario habitual; la primera compilación puede descargar dependencias. Después instala el binario, configura las cuentas y unidades de systemd y arranca los servicios. Espera a que la web confirme la escucha HTTPS y muestra en la terminal el token para la configuración inicial, si todavía no hay administrador. Puedes repetir el mismo comando para instalar una versión nueva: conserva los datos de `/var/lib/runfw-*` y reinicia los tres procesos.
 

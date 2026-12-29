@@ -6,7 +6,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "Este paso necesita root. Usa sh deploy/start-local.sh con tu usuario habitual." >&2
+    echo "Este paso interno necesita root. Desde la raíz del repositorio usa sh install-runfw.sh --local; solicitará sudo." >&2
     exit 1
 fi
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --check ]; }; then
